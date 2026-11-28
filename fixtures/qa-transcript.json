@@ -1,0 +1,35 @@
+{
+  "_synthetic": "SYNTHETIC FIXTURE. Hand-written Q&A in the shape of the ElevenLabs conversation history. Not a real conversation. Agent lines contain bracketed delivery tags on purpose, to test tag stripping.",
+  "persona": "professor",
+  "durationSecs": 82,
+  "turns": [
+    { "role": "agent", "timeInCallSecs": 0, "message": "[warm] Thanks, that was interesting. I have a few questions for you. Ready?" },
+    { "role": "user", "timeInCallSecs": 6, "message": "Yes, go ahead." },
+    {
+      "role": "agent",
+      "timeInCallSecs": 9,
+      "message": "[thoughtful] You estimate that 18 percent of the hostel's energy is wasted overnight. How did you arrive at that figure?"
+    },
+    { "role": "user", "timeInCallSecs": 18, "message": "We compared night-time readings with daytime readings from a few rooms." },
+    {
+      "role": "agent",
+      "timeInCallSecs": 25,
+      "message": "[curious] How many rooms, and over how many nights? A handful of rooms may not represent the whole hostel."
+    },
+    { "role": "user", "timeInCallSecs": 33, "message": "Um, I think it was about five rooms for two weeks." },
+    {
+      "role": "agent",
+      "timeInCallSecs": 38,
+      "interrupted": true,
+      "message": "[concerned] That is a small sample. Your anomaly rule compares a room with its own 30-day average. What happens in a room's first month, before"
+    },
+    { "role": "user", "timeInCallSecs": 47, "message": "Before it has 30 days of data? We used the readings we had so far, so the first weeks were less reliable." },
+    {
+      "role": "agent",
+      "timeInCallSecs": 58,
+      "message": "[slow] Okay. Last question. Your pilot saw an 11 percent drop at night. How do you know the dashboards caused it, rather than exams or the weather?"
+    },
+    { "role": "user", "timeInCallSecs": 70, "message": "We don't know for sure yet. That is why the next step has a control group." },
+    { "role": "agent", "timeInCallSecs": 76, "message": "Good, that is the right next step. Thank you, that's the end of the Q&A." }
+  ]
+}

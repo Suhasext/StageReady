@@ -1,0 +1,28 @@
+{
+  "_synthetic": "SYNTHETIC FIXTURE. Hand-written slide text for a fictional presentation. Not extracted from a real PDF.",
+  "fileName": "campuswatt-synthetic-fixture.pdf",
+  "background": "I am a third-year engineering student presenting my college project on a low-cost campus energy monitor. I know the hardware well but I am less sure about the statistics.",
+  "slides": [
+    { "page": 1, "text": "CampusWatt: A Low-Cost Energy Monitor for Hostels\nThird-year project presentation" },
+    {
+      "page": 2,
+      "text": "Problem: Hostel electricity use is invisible\nStudents see one monthly bill split equally. Nobody knows which appliances waste power. Our hostel wastes an estimated 18 percent of its energy overnight."
+    },
+    {
+      "page": 3,
+      "text": "Approach: Per-room smart meters\nESP32 board with a current sensor per room. Readings are sent every 10 seconds over MQTT to a Raspberry Pi. Hardware cost is about 900 rupees per room."
+    },
+    {
+      "page": 4,
+      "text": "Anomaly detection\nWe flag rooms whose night-time usage is more than two standard deviations above their own 30-day average. Alerts are shown on a dashboard."
+    },
+    {
+      "page": 5,
+      "text": "Results from a 6-week pilot in 12 rooms\nNight-time consumption dropped by 11 percent after students saw their own dashboards. No false alarms were counted during the first week."
+    },
+    {
+      "page": 6,
+      "text": "Limitations and next steps\nCurrent sensor accuracy is plus or minus 5 percent. Pilot was small. Next step: roll out to 100 rooms and compare against a control group."
+    }
+  ]
+}

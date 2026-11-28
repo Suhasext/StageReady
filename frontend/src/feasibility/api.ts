@@ -1,0 +1,118 @@
+export interface Slide {
+  page: number
+  text: string
+}
+
+export type Persona = 'professor' | 'investor' | 'beginner' | 'interviewer'
+export type Connection = 'websocket' | 'webrtc'
+
+/** Error from a backend call. Keeps the HTTP status and the server's error code for the results JSON. */
+export class ApiRequestError extends Error {
+  readonly code: string
+  readonly status: number | null
+
+  constructor(message: string, code: string, status: number | null) {
+    super(message)
+    this.code = code
+    this.status = status
+  }
+}
+
+export interface Health {
+  status: string
+  configured: { elevenLabsKey: boolean; elevenLabsAgentId: boolean; geminiKey: boolean }
+}
+
+export interface ScribeWord {
+  text: string
+  type: string
+  start: number | null
+  end: number | null
+  logprob: number | null
+}
+
+export interface TranscribeResult {
+  model: string
+  text: string
+  languageCode: string | null
+  languageProbability: number | null
+  audioDurationSecs: number | null
+  upstreamMs: number
+  upload: { mimeType: string; bytes: number }
+  fieldsReceived: { response: string[]; word: string[] }
+  words: ScribeWord[]
+}
+
+export interface AgentSession {
+  connection: Connection
+  signedUrl?: string
+  conversationToken?: string
+  conversationId?: string
+  overrides: { agent: { prompt: { prompt: string } } }
+  promptChars: number
+}
+
+export interface HistoryTurn {
+  role: 'user' | 'agent'
+  message: string
+  timeInCallSecs: number | null
+  interrupted: boolean
+}
+
+export interface ConversationHistory {
+  status: string | null
+  durationSecs: number | null
+  terminationReason: string | null
+  overridesRecorded: { prompt: boolean; firstMessage: boolean }
+  transcript: HistoryTurn[]
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(path, init)
+  } catch {
+    throw new ApiRequestError('Cannot reach the backend. Is it running (npm run dev in /backend)?', 'backend_unreachable', null)
+  }
+  if (!res.ok) {
+    let message = `Request failed (HTTP ${res.status}).`
+    let code = `http_${res.status}`
+    try {
+      const body = (await res.json()) as { error?: { code?: string; message?: string; detail?: string } }
+      if (body.error?.code) code = body.error.code
+      if (body.error?.message) {
+        message = body.error.message + (body.error.detail ? ` (${body.error.detail})` : '')
+      }
+    } catch {
+      // keep the generic message
+    }
+    throw new ApiRequestError(message, code, res.status)
+  }
+  return (await res.json()) as T
+}
+
+export const getHealth = () => request<Health>('/api/health')
+
+export function transcribeAudio(blob: Blob): Promise<TranscribeResult> {
+  const form = new FormData()
+  form.append('audio', blob, 'presentation')
+  return request<TranscribeResult>('/api/transcribe', { method: 'POST', body: form })
+}
+
+export interface SessionRequest {
+  persona: Persona
+  background: string
+  slides: Slide[]
+  transcript: string
+  connection: Connection
+}
+
+export const createAgentSession = (body: SessionRequest) =>
+  request<AgentSession>('/api/agent/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+export const getConversation = (id: string) =>
+  request<ConversationHistory>(`/api/agent/conversation/${encodeURIComponent(id)}`)

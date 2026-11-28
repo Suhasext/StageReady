@@ -1,0 +1,6 @@
+{
+  "_synthetic": "SYNTHETIC FIXTURE. Hand-written presentation transcript in the shape of a Scribe result. Not a real recording or real Scribe output.",
+  "languageCode": "en",
+  "durationSecs": 62,
+  "text": "Hello everyone, today I will present CampusWatt, our low-cost energy monitor for hostels. The problem is that students only see one monthly electricity bill, so nobody knows where power is wasted. We estimated that, um, around eighteen percent of our hostel energy is wasted overnight. Our approach is simple. We put an ESP32 board with a current sensor in each room and send readings every ten seconds over MQTT to a Raspberry Pi. Each unit costs about nine hundred rupees. For anomaly detection, we compare each room with its own thirty day average and raise an alert when night usage is more than two standard deviations higher. We ran a six week pilot in twelve rooms and saw night-time consumption fall by, uh, eleven percent after students could see their dashboards. The main limitation is that the pilot was small and the sensor accuracy is about plus or minus five percent. Next we want to scale to a hundred rooms with a control group. Thank you."
+}
