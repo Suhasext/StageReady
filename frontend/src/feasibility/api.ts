@@ -61,8 +61,12 @@ export interface HistoryTurn {
 
 export interface ConversationHistory {
   status: string | null
+  /** True once ElevenLabs reports the conversation as done. Poll until then. */
+  ready: boolean
   durationSecs: number | null
   terminationReason: string | null
+  /** Error ElevenLabs recorded for the conversation, if any. */
+  error: { code: number | null; reason: string | null } | null
   overridesRecorded: { prompt: boolean; firstMessage: boolean }
   transcript: HistoryTurn[]
 }

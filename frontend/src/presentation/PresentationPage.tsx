@@ -3,6 +3,7 @@ import { ApiRequestError, transcribeAudio, type TranscribeResult } from '../feas
 import { fixtureTranscription } from '../fixtures'
 import type { SetupData } from '../setup/SetupPage'
 import { useRecorder, type RecordingResult } from '../shared/useRecorder'
+import { Btn } from '../shared/Btn'
 import { CAP_WARNING_MS, RECORDING_CAP_MS, buildResult, formatClock, presentationTitle, type PresentationResult } from './transcript'
 
 type Phase =
@@ -20,29 +21,16 @@ type Phase =
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.')
 
-function Btn({ variant = 'primary', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'danger' | 'plain' }) {
-  const styles = {
-    primary: 'bg-indigo-600 text-white hover:bg-indigo-700',
-    danger: 'bg-rose-600 text-white hover:bg-rose-700',
-    plain: 'border border-slate-400 text-slate-800 hover:bg-slate-100',
-  }
-  return (
-    <button
-      type="button"
-      {...props}
-      className={`rounded-lg px-4 py-2 font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]} ${props.className ?? ''}`}
-    />
-  )
-}
-
 export function PresentationPage({
   setup,
   fixtureMode,
   onResult,
+  onContinue,
 }: {
   setup: SetupData
   fixtureMode: boolean
   onResult: (result: PresentationResult | null) => void
+  onContinue: () => void
 }) {
   const recorder = useRecorder()
   const title = presentationTitle(setup.pdf.fileName)
@@ -78,7 +66,7 @@ export function PresentationPage({
         title,
         transcription,
         durationMs: duration,
-        recording: rec ? { mimeType: rec.mimeType, bytes: rec.bytes } : null,
+        recording: rec ? { mimeType: rec.mimeType, bytes: rec.bytes, tracksReleased: rec.tracksEndedAfterStop } : null,
         fixture,
       })
       if (!built.transcript) {
@@ -333,10 +321,12 @@ export function PresentationPage({
           </dl>
           <p className="max-h-72 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-slate-800">{result.transcript}</p>
           <div className="space-y-1">
-            <Btn disabled className="w-full">
+            <Btn disabled={result.transcript.trim().length === 0} className="w-full" onClick={onContinue}>
               Continue to Q&amp;A
             </Btn>
-            <p className="text-center text-sm text-slate-500">The voice Q&amp;A comes in Milestone 5.</p>
+            <p className="text-center text-sm text-slate-500">
+              The AI audience will ask questions out loud. You will need your microphone again, and headphones help.
+            </p>
           </div>
         </section>
       )}

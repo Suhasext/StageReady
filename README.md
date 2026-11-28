@@ -2,9 +2,9 @@
 
 Voice-first AI presentation simulator (hackathon MVP, local demo). Product source of truth: `StageReady_PRD.md`. Agent rules: `AGENTS.md`.
 
-Status: **Milestone 1 (setup) done. Milestone 2 (voice feasibility) closed as partially verified (see "Milestone 2 findings"). Milestone 3 (setup UI and PDF processing) done. Milestone 4 (presentation recording) built; the real-microphone run in Chrome is still to be done by the product owner.** Milestone 5 and later are not started.
+Status: **Milestone 1 (setup) done. Milestone 2 (voice feasibility) closed as partially verified (see "Milestone 2 findings"). Milestone 3 (setup UI and PDF processing) done. Milestone 4 (presentation recording) built; the real-microphone run in Chrome is still to be done by the product owner. Milestone 5 (voice Q&A) built and tested in fixture mode and against local fakes; no real ElevenLabs voice session has been run with it yet.** Milestone 6 and later are not started.
 
-Pages: `http://localhost:5173/` is the Setup page (Milestone 3). Start Presentation opens the Presentation page (Milestone 4) in the same tab; it has no URL of its own, and reloading returns to Setup. `http://localhost:5173/lab` is the Milestone 2 voice test page, kept for reference. The test page can use ElevenLabs credits, but only when you click its buttons.
+Pages: `http://localhost:5173/` is the Setup page (Milestone 3). Start Presentation opens the Presentation page (Milestone 4), and Continue to Q&A opens the Q&A page (Milestone 5), all in the same tab. Neither later page has a URL of its own, and reloading returns to Setup. `http://localhost:5173/lab` is the Milestone 2 voice test page, kept for reference. The test page can use ElevenLabs credits, but only when you click its buttons.
 
 ## Setup
 
@@ -48,13 +48,14 @@ Fixture mode replays the synthetic test data in `/fixtures` (see `fixtures/READM
 What it does:
 - **Setup page (`/`):** shows a "Use the synthetic sample slides (fixture)" button, which loads the six fixture slides and the sample background without a PDF.
 - **Presentation page:** Start recording runs a simulated recording with no microphone. End Presentation shows the fixture transcript instead of uploading to `/api/transcribe`. Duration and pace use the fixture's 62 s, and the page labels the result as synthetic.
+- **Q&A page:** Start Q&A replays the synthetic Professor Q&A from `fixtures/qa-transcript.json` on its recorded timing (about 80 s), with the speaking and listening indicator. No microphone, no backend call, no ElevenLabs call. It ends the way a real agent does, with a hang-up, and goes through the same "Finalizing transcript" step. End Q&A stops it early and keeps the turns heard so far. Set `VITE_FIXTURE_SPEED=4` in `frontend/.env.local` to replay it four times faster.
 - **Test page (`/lab`):**
   - Transcription returns the fixture presentation transcript (with synthetic word timestamps) instead of calling `/api/transcribe`.
   - Both Q&A buttons replay the fixture Q&A (Professor persona) instead of starting an agent session, then load the fixture conversation history.
   - Every item in the status panel stays `pending`, and the results JSON has `"fixtureMode": true`, because synthetic data verifies nothing.
 - **Start recording:** on `/lab`, it still opens the microphone in fixture mode. The page uses the recording only for the format, size and duration fields.
 
-With fixture mode off, the only automatic request is `GET /api/health`, which uses no credits. Transcription runs only after you click End Presentation (or Retry, or Transcribe recording after the safety cap), and agent sessions only when you click a button on `/lab`.
+With fixture mode off, the only automatic request is `GET /api/health`, which uses no credits. Transcription runs only after you click End Presentation (or Retry, or Transcribe recording after the safety cap), and agent sessions only after you click **Start Q&A** (or **Try again**) on the Q&A page, or a button on `/lab`.
 
 ## One-time ElevenLabs agent setup (needed for the Milestone 2 test)
 
@@ -62,6 +63,16 @@ With fixture mode off, the only automatic request is `GET /api/health`, which us
 2. Agent > **Security** tab: enable the **System prompt** override. Overrides are off by default, and sending one for a disabled field is rejected ([overrides doc](https://elevenlabs.io/docs/agents-platform/customization/personalization/overrides)). The **First message** override is not available on the Free plan and is not used.
 3. Put the agent ID in `ELEVENLABS_AGENT_ID` and an API key in `ELEVENLABS_API_KEY`. The key needs Speech-to-Text and Conversational AI access.
 4. Not verified: whether the agent must have **authentication enabled** for the signed-URL / conversation-token endpoints to work. The API reference describes the signed URL as for "an agent that requires authorization". If `/api/agent/session` fails with `agent_auth` or `agent_not_found`, enable authentication on the agent first.
+5. For the agent to end the call by itself after its closing line, the agent needs the **End call** system tool. The ElevenLabs docs say dashboard-created agents have it by default. Without it the agent still says its closing and you click **End Q&A**.
+
+## Running the voice Q&A (Milestone 5)
+
+1. Start the backend and the frontend, open `http://localhost:5173/` in desktop Chrome with fixture mode off. Use headphones.
+2. Upload a PDF, choose an audience, click **Start Presentation**, record, then click **End Presentation**. When the transcript is ready, click **Continue to Q&A**.
+3. Click **Start Q&A**. Nothing connects before this click. Chrome may ask for the microphone.
+4. The agent greets you. Reply to the greeting, then answer its questions. The banner shows when the AI is speaking and when it is your turn.
+5. The Q&A ends when you click **End Q&A**, when the agent ends the call after its closing, or when the connection drops. Each of these runs the same "Finalizing transcript…" step, which fetches the final transcript from ElevenLabs. If that fails you get **Retry**, and a clearly labelled lower-accuracy live-transcript fallback.
+6. "Q&A complete" shows the turn count, the duration and the final transcript. **Generate report** is disabled until Milestone 6.
 
 ## Running the Milestone 2 test
 
@@ -165,7 +176,7 @@ Summary of the live runs. The full status is in the table at the top of this sec
 | `/api/transcribe` returns the word list (`text`, `type`, `start`, `end`, `logprob`) without per-character data. | FR-05 and FR-07 want word-level data. Characters are not needed. |
 | Added `GET /api/agent/conversation/:id`. | Needed to fetch the stored transcript (finding 6). AGENTS.md allows route changes. |
 | `/api/agent/session` accepts `connection: "websocket" or "webrtc"`. | Cheap to offer and lets Milestone 2 compare latency. Drop one in Milestone 5 once measured. |
-| Persona prompts live in `backend/src/personas.ts` and are a **draft** from FR-03. | Needed to test overrides. Wording will be refined in Milestone 5. |
+| Persona prompts live in `backend/src/personas.ts`. They were drafts in Milestone 2 and were rewritten in Milestone 5 (see below). | Needed to test overrides. |
 | No first-message override. The agent opens with its dashboard greeting. The system prompt override tells it to ask its first grounded question after the user replies. Style A and the slide-line template are removed. | First-message overrides are rejected on the Free plan, and the product owner chose to stay on Free. Product owner decision. |
 | `GET /api/agent/conversation/:id` and the persona prompts in `backend/src/personas.ts` stay. The persona prompts are drafts to be tuned after the live run. | Product owner decision. |
 | Stay with overrides. Dynamic variables are investigated only if the live run shows overrides are rejected or unusable. | Product owner decision, matches the PRD. |
@@ -182,7 +193,20 @@ Summary of the live runs. The full status is in the table at the top of this sec
 | The 20-minute safety cap stops the recorder and releases the microphone, then waits for a **Transcribe recording** click. A warning shows 2 minutes before the cap. Silence never ends the recording. | FR-04. Real Scribe calls stay behind a click and never run on their own. |
 | Pace is the Scribe word count (items of type `word`) divided by the recorded duration in minutes. The duration is measured from recorder start to stop. | FR-04 and FR-07. Bracketed audio events are not counted as words. |
 | If transcription fails, the recording stays in memory and **Retry** re-sends the same audio. A 422 `empty_transcript`, a transcript empty after tag stripping, or a 0-byte recording shows a message and **Record again**. | FR-05 and PRD Section 9. |
-| The transcript result (stripped and raw text, words, word count, duration, pace, recording format and size, fixture flag) is held in `App` React state for Milestone 5. **Continue to Q&A** is disabled. The audio itself is not kept after transcription. | Milestone 5 needs these values. Privacy rule: nothing is written to disk. |
+| The transcript result (stripped and raw text, words, word count, duration, pace, recording format and size, fixture flag) is held in `App` React state for Milestone 5. **Continue to Q&A** is enabled once the transcript is non-empty. The audio itself is not kept after transcription. | Milestone 5 needs these values. Privacy rule: nothing is written to disk. |
+| Milestone 5: the backend builds the whole system prompt in `backend/src/personas.ts`. The frontend sends only the persona, background, slides and transcript to `POST /api/agent/session`. Each of the four personas has its own manner, focus, question style and way of pushing back, from FR-03. | Task rule: the frontend must not assemble the prompt. Distinct instructions per persona (FR-03). |
+| The prompt marks the presenter's background, slides and transcript as data, not instructions, and removes lines that imitate its section markers. | The material comes from the user and goes straight into the prompt. |
+| The prompt tells the agent to wait for the user's reply to the dashboard greeting, ask 3 to 5 main questions plus follow-ups, not repeat itself, not invent facts, and close briefly, then end the conversation. | FR-06 and the Milestone 2 opening finding. |
+| `POST /api/agent/session` rejects an empty transcript with 400 `empty_transcript`. | FR-05: no Q&A without a transcript. |
+| Distinct error codes: `agent_not_configured` (503), `quota_exceeded` (402), `agent_auth`, `agent_not_found`, `agent_unreachable`, `agent_session_failed` (502), and on the history route `history_not_ready` (404), `history_auth`, `history_failed`. `quota_exceeded` is checked first, because ElevenLabs reports an exhausted quota as HTTP 401, which would otherwise read as a bad key. `/api/transcribe` got the same quota check. | Task item 4. ElevenLabs documents `quota_exceeded` in the 401 detail. |
+| A rejected system prompt override cannot be seen when the signed URL is created. It shows up only when the voice session opens. The Q&A page recognises it from the SDK disconnect or error text, or from the history record's error reason, and shows `overrides_rejected` with the dashboard fix. | ElevenLabs checks overrides when the conversation starts, not when the signed URL is issued. |
+| The history route returns `ready` (true when the status is `done`) and any error ElevenLabs recorded. The Q&A page polls every 2 s for up to 30 s. It keeps polling through `history_not_ready` and network errors and stops on anything else. | Task item 9. |
+| The End Q&A button, the agent's end-call tool and a dropped connection all run the same finish path: end the session, release the microphone, fetch the history, build the final transcript. | Task item 9. The SDK ends the session itself after the agent's end-call tool and reports it as `reason: "agent"`. |
+| The final Q&A transcript comes from the history API, with delivery tags stripped, raw text kept, and interrupted lines marked "(interrupted)" in round brackets so a later tag stripper cannot remove the marker. The live SDK transcript is used only if the user picks the labelled lower-accuracy fallback after a history failure. | AGENTS.md transcript rule and Milestone 2 finding 6. |
+| Before the session starts, the Q&A page checks that the presentation recording's tracks were released, then opens and immediately closes a microphone stream to get Chrome's permission. A denied prompt then shows a retry. The session itself then opens its own microphone. | FR-04 handoff rule and task item 10. |
+| A 20-second watchdog fails the connection with `connection_failed` if the SDK never calls `onConnect`. | The SDK reports a failed start through callbacks, which may never fire if setup stalls. |
+| In fixture mode the Q&A replays `fixtures/qa-transcript.json` on its own timing through the same SDK callbacks and finish path, ending with an agent hang-up. `VITE_FIXTURE_SPEED` speeds up the replay for testing. | Task item 11. Downstream state is the same as a real run, with `source: "fixture"`. |
+| The Q&A result (clean and raw transcript, turns, turn count, duration, source, conversation id, persona, how it ended) is held in `App` React state for Milestone 6. **Generate report** is disabled. | Milestone 6 needs these values. |
 
 ## Open questions for the product owner
 

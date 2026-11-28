@@ -42,13 +42,19 @@ export function fixtureTranscription(): TranscribeResult {
   }
 }
 
-/** A conversation-history-shaped result built from the fixture. */
-export function fixtureHistory(): ConversationHistory {
+/** Replay speed for the fixture Q&A. 1 is real time (about 80 s). Set VITE_FIXTURE_SPEED=4 to run four times faster. */
+export const FIXTURE_SPEED = Number(import.meta.env.VITE_FIXTURE_SPEED) > 0 ? Number(import.meta.env.VITE_FIXTURE_SPEED) : 1
+
+/** A conversation-history-shaped result built from the fixture. `turnCount` limits it to the turns replayed so far. */
+export function fixtureHistory(turnCount = FIXTURE_QA_TURNS.length): ConversationHistory {
+  const turns = FIXTURE_QA_TURNS.slice(0, turnCount)
   return {
     status: 'done',
-    durationSecs: qa.durationSecs,
+    ready: true,
+    durationSecs: turns.length === FIXTURE_QA_TURNS.length ? qa.durationSecs : (turns.at(-1)?.timeInCallSecs ?? 0),
     terminationReason: 'fixture replay',
+    error: null,
     overridesRecorded: { prompt: false, firstMessage: false },
-    transcript: FIXTURE_QA_TURNS,
+    transcript: turns,
   }
 }

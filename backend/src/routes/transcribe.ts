@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer, { MulterError } from "multer";
-import { ApiError, upstreamDetail } from "../errors.js";
+import { ApiError, QUOTA_MESSAGE, isQuotaError, upstreamInfo } from "../errors.js";
 import { ELEVENLABS_API_BASE, MAX_AUDIO_BYTES, SCRIBE_MODEL_ID, elevenLabsKey } from "../config.js";
 
 const upload = multer({
@@ -75,7 +75,9 @@ transcribeRouter.post(
     }
 
     if (!upstream.ok) {
-      const detail = await upstreamDetail(upstream);
+      const info = await upstreamInfo(upstream);
+      const detail = info.message;
+      if (isQuotaError(info)) throw new ApiError(402, "quota_exceeded", QUOTA_MESSAGE, detail);
       if (upstream.status === 401 || upstream.status === 403) {
         throw new ApiError(502, "transcription_auth", "ElevenLabs rejected the API key, or the key lacks Speech-to-Text permission.", detail);
       }

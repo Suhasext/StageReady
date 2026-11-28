@@ -3,6 +3,8 @@ import FeasibilityPage from './feasibility/FeasibilityPage'
 import { FIXTURE_MODE_DEFAULT } from './fixtures'
 import { PresentationPage } from './presentation/PresentationPage'
 import type { PresentationResult } from './presentation/transcript'
+import { QaPage } from './qa/QaPage'
+import type { QaResult } from './qa/transcript'
 import { SetupPage, type SetupData } from './setup/SetupPage'
 
 /** The Milestone 2 voice test page, kept for reference. It can use ElevenLabs credits. */
@@ -21,11 +23,12 @@ function FixtureToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) 
 
 export default function App() {
   const [fixtureMode, setFixtureMode] = useState(FIXTURE_MODE_DEFAULT)
-  // Session state for the next milestones. Held in memory only.
-  const [view, setView] = useState<'setup' | 'presentation'>('setup')
+  // Session state, held in memory only: setup (slides, description, persona), the presentation transcript and the Q&A transcript.
+  const [view, setView] = useState<'setup' | 'presentation' | 'qa'>('setup')
   const [setup, setSetup] = useState<SetupData | null>(null)
-  // Transcript, duration and pace for Milestone 5. Not read until the Q&A page exists.
-  const [_presentation, setPresentation] = useState<PresentationResult | null>(null)
+  const [presentation, setPresentation] = useState<PresentationResult | null>(null)
+  // The Q&A transcript, duration and turn count for Milestone 6. Not read until the report page exists.
+  const [_qaResult, setQaResult] = useState<QaResult | null>(null)
 
   const toggle = <FixtureToggle on={fixtureMode} onChange={setFixtureMode} />
 
@@ -38,11 +41,28 @@ export default function App() {
     )
   }
 
+  if (view === 'qa' && setup && presentation && presentation.transcript.trim()) {
+    return (
+      <>
+        {toggle}
+        <QaPage setup={setup} presentation={presentation} fixtureMode={fixtureMode} onResult={setQaResult} />
+      </>
+    )
+  }
+
   if (view === 'presentation' && setup) {
     return (
       <>
         {toggle}
-        <PresentationPage setup={setup} fixtureMode={fixtureMode} onResult={setPresentation} />
+        <PresentationPage
+          setup={setup}
+          fixtureMode={fixtureMode}
+          onResult={setPresentation}
+          onContinue={() => {
+            setQaResult(null)
+            setView('qa')
+          }}
+        />
       </>
     )
   }
@@ -56,6 +76,7 @@ export default function App() {
         onStart={(data) => {
           setSetup(data)
           setPresentation(null)
+          setQaResult(null)
           setView('presentation')
         }}
       />

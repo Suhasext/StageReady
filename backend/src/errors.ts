@@ -28,21 +28,42 @@ export function errorHandler(err: unknown, _req: Request, res: ExpressResponse, 
 
 /** Pulls a short human-readable message out of an ElevenLabs error body without echoing the whole payload. */
 export async function upstreamDetail(res: Response): Promise<string> {
+  return (await upstreamInfo(res)).message;
+}
+
+export interface UpstreamInfo {
+  /** The `detail.status` machine code ElevenLabs sends on some errors, such as "quota_exceeded". */
+  status?: string;
+  message: string;
+}
+
+/** Reads an ElevenLabs error body into a short message plus its `detail.status` code when there is one. */
+export async function upstreamInfo(res: Response): Promise<UpstreamInfo> {
   try {
     const body: unknown = await res.json();
     if (body && typeof body === "object" && "detail" in body) {
       const detail = (body as { detail: unknown }).detail;
-      if (typeof detail === "string") return detail;
-      if (detail && typeof detail === "object" && "message" in detail) {
-        const message = (detail as { message: unknown }).message;
-        if (typeof message === "string") return message;
+      if (typeof detail === "string") return { message: detail };
+      if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+        const d = detail as { status?: unknown; message?: unknown };
+        const status = typeof d.status === "string" ? d.status : undefined;
+        if (typeof d.message === "string") return { status, message: d.message };
+        if (status) return { status, message: status };
       }
       if (Array.isArray(detail) && detail[0] && typeof detail[0] === "object" && "msg" in detail[0]) {
-        return String((detail[0] as { msg: unknown }).msg);
+        return { message: String((detail[0] as { msg: unknown }).msg) };
       }
     }
   } catch {
     // fall through
   }
-  return `HTTP ${res.status}`;
+  return { message: `HTTP ${res.status}` };
 }
+
+/** ElevenLabs reports an exhausted quota as HTTP 401 with `detail.status` "quota_exceeded", so check this before treating a 401 as a bad key. */
+export function isQuotaError(info: UpstreamInfo): boolean {
+  return info.status === "quota_exceeded" || /quota/i.test(info.message);
+}
+
+export const QUOTA_MESSAGE =
+  "Your ElevenLabs quota is used up, so this request was refused. Wait for the quota to reset or upgrade the plan, then retry. Fixture mode lets you test without credits.";

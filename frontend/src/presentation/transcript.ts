@@ -18,7 +18,7 @@ export interface PresentationResult {
   durationMs: number
   /** Word count divided by the recorded duration in minutes. Null when the duration is zero. */
   wordsPerMinute: number | null
-  recording: { mimeType: string; bytes: number } | null
+  recording: { mimeType: string; bytes: number; tracksReleased: boolean } | null
   /** True when the transcript came from the synthetic fixtures, not from Scribe. */
   fixture: boolean
 }

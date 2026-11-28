@@ -1,19 +1,19 @@
 {
   "name": "opencode-fc56d1b5",
   "tools": [
-    "@opencode-fc56d1b5-tools-d6c0e8cd"
+    "@opencode-fc56d1b5-tools-6024c01a"
   ],
   "allowedTools": [
-    "@opencode-fc56d1b5-tools-d6c0e8cd"
+    "@opencode-fc56d1b5-tools-6024c01a"
   ],
   "includeMcpJson": false,
   "mcpServers": {
-    "opencode-fc56d1b5-tools-d6c0e8cd": {
+    "opencode-fc56d1b5-tools-6024c01a": {
       "command": "node",
       "args": [
         "C:\\Users\\Suhas\\.cache\\opencode\\npm\\opencode-kiro@0.5.2\\1795533044805\\node_modules\\kiro-acp-ai-provider\\dist\\mcp-bridge.mjs",
         "--tools",
-        "C:\\Users\\Suhas\\AppData\\Local\\Temp\\kiro-acp\\tools-bc7cf322-d6c0e8cd.json"
+        "C:\\Users\\Suhas\\AppData\\Local\\Temp\\kiro-acp\\tools-bc7cf322-6024c01a.json"
       ],
       "cwd": "C:\\Users\\Suhas\\Desktop\\Stage_Ready"
     }
