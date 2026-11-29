@@ -23,6 +23,12 @@ export function errorHandler(err: unknown, _req: Request, res: ExpressResponse, 
     res.status(400).json({ error: { code: "invalid_json", message: "The request body is not valid JSON." } });
     return;
   }
+  if ((err as { type?: unknown })?.type === "entity.too.large") {
+    res.status(413).json({ error: { code: "payload_too_large", message: "The request is too large. Use a shorter deck or presentation." } });
+    return;
+  }
+  // Only the error class name is logged: messages could contain presenter content.
+  console.error("Unhandled error:", err instanceof Error ? err.name : typeof err);
   res.status(500).json({ error: { code: "internal_error", message: "Something went wrong on the server." } });
 }
 

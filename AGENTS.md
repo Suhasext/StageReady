@@ -118,6 +118,7 @@ PORT=5000
 ELEVENLABS_API_KEY=
 ELEVENLABS_AGENT_ID=
 GEMINI_API_KEY=
+GEMINI_MODEL=      # optional, default gemini-3.8-flash
 ```
 
 ## How to work

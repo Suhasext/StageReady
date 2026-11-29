@@ -7,5 +7,6 @@ Everything in this folder is **synthetic test data**. It was written by hand for
 | `slides.json` | Slide text extracted from a PDF (one entry per page), plus a sample background description. |
 | `presentation-transcript.json` | A Scribe transcript of the spoken presentation. The app builds evenly spaced, synthetic word timestamps from `durationSecs`. |
 | `qa-transcript.json` | A spoken Q&A with the Professor persona, shaped like the ElevenLabs conversation history. Agent lines include bracketed delivery tags (for example `[thoughtful]`) so tag stripping can be tested. |
+| `report-output.json` | A feedback report in the shape Gemini is asked to return. The backend validates it like a real answer, so its evidence quotes must appear in the two transcripts above. It is the same for all four personas. |
 
-Fixture mode (see the README) replays these files instead of calling ElevenLabs. Results produced in fixture mode verify nothing about the real services.
+Fixture mode (see the README) replays these files instead of calling ElevenLabs or Gemini. Results produced in fixture mode verify nothing about the real services.

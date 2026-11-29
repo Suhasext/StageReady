@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { ApiRequestError } from './feasibility/api'
 import FeasibilityPage from './feasibility/FeasibilityPage'
 import { FIXTURE_MODE_DEFAULT } from './fixtures'
 import { PresentationPage } from './presentation/PresentationPage'
 import type { PresentationResult } from './presentation/transcript'
 import { QaPage } from './qa/QaPage'
 import type { QaResult } from './qa/transcript'
+import { evaluateSession } from './report/api'
+import { ReportPage, type ReportState } from './report/ReportPage'
 import { SetupPage, type SetupData } from './setup/SetupPage'
 
 /** The Milestone 2 voice test page, kept for reference. It can use ElevenLabs credits. */
@@ -15,7 +18,7 @@ function FixtureToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) 
     <div className={`border-b px-4 py-2 text-sm ${on ? 'border-purple-300 bg-purple-100 text-purple-900' : 'border-slate-200 bg-slate-100 text-slate-700'}`}>
       <label className="mx-auto flex max-w-4xl items-center gap-2">
         <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
-        Fixture mode: replay synthetic test data from <code>/fixtures</code> instead of calling ElevenLabs {on ? '(on)' : '(off)'}
+        Fixture mode: replay synthetic test data from <code>/fixtures</code> instead of calling ElevenLabs or Gemini {on ? '(on)' : '(off)'}
       </label>
     </div>
   )
@@ -23,12 +26,55 @@ function FixtureToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) 
 
 export default function App() {
   const [fixtureMode, setFixtureMode] = useState(FIXTURE_MODE_DEFAULT)
-  // Session state, held in memory only: setup (slides, description, persona), the presentation transcript and the Q&A transcript.
-  const [view, setView] = useState<'setup' | 'presentation' | 'qa'>('setup')
+  // Session state, held in memory only: setup (slides, description, persona), the presentation transcript, the Q&A transcript and the report.
+  const [view, setView] = useState<'setup' | 'presentation' | 'qa' | 'report'>('setup')
   const [setup, setSetup] = useState<SetupData | null>(null)
   const [presentation, setPresentation] = useState<PresentationResult | null>(null)
-  // The Q&A transcript, duration and turn count for Milestone 6. Not read until the report page exists.
-  const [_qaResult, setQaResult] = useState<QaResult | null>(null)
+  const [qaResult, setQaResult] = useState<QaResult | null>(null)
+  const [report, setReport] = useState<ReportState | null>(null)
+  // Changes on every new session, so each page mounts fresh and keeps nothing from the last run.
+  const [sessionId, setSessionId] = useState(0)
+  // Only the latest report request may update the page. A late answer from an abandoned session is dropped.
+  const reportRequest = useRef(0)
+
+  const generateReport = () => {
+    if (!setup || !presentation || !qaResult) return
+    const id = ++reportRequest.current
+    setReport({ status: 'loading' })
+    setView('report')
+    evaluateSession({
+      persona: setup.persona,
+      background: setup.background,
+      slides: setup.pdf.slides,
+      presentationTranscript: presentation.transcript,
+      durationSecs: presentation.durationMs / 1000,
+      wordsPerMinute: presentation.wordsPerMinute,
+      qaTranscript: qaResult.transcript,
+      qaSource: qaResult.source,
+      fixture: presentation.fixture || qaResult.fixture,
+    })
+      .then((data) => {
+        if (id === reportRequest.current) setReport({ status: 'done', data })
+      })
+      .catch((err: unknown) => {
+        if (id !== reportRequest.current) return
+        setReport({
+          status: 'error',
+          code: err instanceof ApiRequestError ? err.code : 'unknown',
+          message: err instanceof Error ? err.message : 'Something went wrong.',
+        })
+      })
+  }
+
+  const startNewSession = () => {
+    reportRequest.current += 1
+    setSetup(null)
+    setPresentation(null)
+    setQaResult(null)
+    setReport(null)
+    setSessionId((n) => n + 1)
+    setView('setup')
+  }
 
   const toggle = <FixtureToggle on={fixtureMode} onChange={setFixtureMode} />
 
@@ -41,11 +87,27 @@ export default function App() {
     )
   }
 
+  if (view === 'report' && setup && presentation && report) {
+    return (
+      <>
+        {toggle}
+        <ReportPage key={sessionId} title={presentation.title} persona={setup.persona} state={report} onRetry={generateReport} onNewSession={startNewSession} />
+      </>
+    )
+  }
+
   if (view === 'qa' && setup && presentation && presentation.transcript.trim()) {
     return (
       <>
         {toggle}
-        <QaPage setup={setup} presentation={presentation} fixtureMode={fixtureMode} onResult={setQaResult} />
+        <QaPage
+          key={sessionId}
+          setup={setup}
+          presentation={presentation}
+          fixtureMode={fixtureMode}
+          onResult={setQaResult}
+          onGenerateReport={generateReport}
+        />
       </>
     )
   }
@@ -55,6 +117,7 @@ export default function App() {
       <>
         {toggle}
         <PresentationPage
+          key={sessionId}
           setup={setup}
           fixtureMode={fixtureMode}
           onResult={setPresentation}
@@ -71,12 +134,14 @@ export default function App() {
     <>
       {toggle}
       <SetupPage
+        key={sessionId}
         initial={setup}
         fixtureMode={fixtureMode}
         onStart={(data) => {
           setSetup(data)
           setPresentation(null)
           setQaResult(null)
+          setReport(null)
           setView('presentation')
         }}
       />

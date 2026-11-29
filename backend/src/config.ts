@@ -18,12 +18,26 @@ export function elevenLabsAgentId(): string | undefined {
   return process.env.ELEVENLABS_AGENT_ID || undefined;
 }
 
-export function geminiConfigured(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY);
+export function geminiKey(): string | undefined {
+  return process.env.GEMINI_API_KEY || undefined;
 }
 
-/** Removes the API key from any string before it leaves the backend. */
+export function geminiConfigured(): boolean {
+  return Boolean(geminiKey());
+}
+
+/** Free of charge on the Gemini Free tier per ai.google.dev/gemini-api/docs/pricing (checked 2026-11-28). */
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+
+export function geminiModel(): string {
+  return process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+}
+
+/** Removes the API keys from any string before it leaves the backend. */
 export function redact(text: string): string {
-  const key = elevenLabsKey();
-  return key ? text.split(key).join("[redacted]") : text;
+  let out = text;
+  for (const key of [elevenLabsKey(), geminiKey()]) {
+    if (key) out = out.split(key).join("[redacted]");
+  }
+  return out;
 }

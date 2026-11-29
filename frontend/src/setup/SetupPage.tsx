@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { FIXTURE_BACKGROUND, FIXTURE_FILE_NAME, FIXTURE_SLIDES } from '../fixtures'
 import { MIN_PAGE_CHARS, PdfError, extractPdf, type PdfResult } from './pdf'
 import { PERSONA_CARDS, type Persona } from './personas'
+import { PreflightStatus } from './PreflightStatus'
 
 /** The synthetic fixture slides in the same shape a real PDF extraction produces. */
 function fixturePdfResult(): PdfResult {
@@ -96,6 +97,8 @@ export function SetupPage({
         <h1 className="text-3xl font-bold text-slate-900">StageReady</h1>
         <p className="text-slate-600">Practise your presentation, then answer questions from an AI audience.</p>
       </header>
+
+      <PreflightStatus fixtureMode={fixtureMode} />
 
       <section className="space-y-3 rounded-lg border border-slate-300 bg-white p-4">
         <h2 className="text-lg font-semibold text-slate-800">1. Upload your slides (PDF)</h2>

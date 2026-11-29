@@ -59,12 +59,14 @@ export function QaScreen({
   fixtureMode,
   handlersRef,
   onResult,
+  onGenerateReport,
 }: {
   setup: SetupData
   presentation: PresentationResult
   fixtureMode: boolean
   handlersRef: MutableRefObject<SdkHandlers>
   onResult: (result: QaResult | null) => void
+  onGenerateReport: () => void
 }) {
   const { startSession, endSession, getInputVolume } = useConversationControls()
   const { isSpeaking } = useConversationMode()
@@ -667,10 +669,12 @@ export function QaScreen({
             ))}
           </ul>
           <div className="space-y-1">
-            <Btn disabled className="w-full">
+            <Btn className="w-full" onClick={onGenerateReport}>
               Generate report
             </Btn>
-            <p className="text-center text-sm text-slate-500">The feedback report comes in Milestone 6.</p>
+            <p className="text-center text-sm text-slate-500">
+              {result.fixture ? 'Fixture mode: the synthetic sample report is shown and Gemini is not called.' : 'Sends your slides and both transcripts to Gemini.'}
+            </p>
           </div>
         </section>
       )}

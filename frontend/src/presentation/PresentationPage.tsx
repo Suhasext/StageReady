@@ -232,6 +232,12 @@ export function PresentationPage({
           </p>
         )}
 
+        {recordingNow && !runFixture && recorder.failure && (
+          <p role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800">
+            {recorder.failure} Click End Presentation to keep what was recorded so far, then record again if needed.
+          </p>
+        )}
+
         {showCapWarning && (
           <p role="alert" className="rounded border border-amber-400 bg-amber-50 p-3 text-sm font-medium text-amber-900">
             Safety limit: the recording stops automatically at {formatClock(RECORDING_CAP_MS)}. About {formatClock(Math.max(0, remaining))} left. Finish

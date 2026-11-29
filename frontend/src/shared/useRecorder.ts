@@ -22,6 +22,8 @@ export function supportedMimeTypes(): Record<string, boolean> {
 export function useRecorder() {
   const [state, setState] = useState<RecorderState>('idle')
   const [elapsedMs, setElapsedMs] = useState(0)
+  /** Set when the microphone or recorder fails mid-recording. What was recorded so far is kept. */
+  const [failure, setFailure] = useState<string | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<Blob[]>([])
@@ -50,6 +52,15 @@ export function useRecorder() {
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunksRef.current.push(e.data)
     }
+    // track.stop() in stop() does not fire 'ended', so this only fires when the device goes away on its own.
+    const onLost = (reason: string) => {
+      if (recorderRef.current === recorder) setFailure(reason)
+    }
+    recorder.onerror = () => onLost('The recorder stopped with an error.')
+    stream.getAudioTracks().forEach((t) =>
+      t.addEventListener('ended', () => onLost('The microphone stopped sending audio. It may have been unplugged or taken by another app.')),
+    )
+    setFailure(null)
     recorder.start(1000)
     recorderRef.current = recorder
     streamRef.current = stream
@@ -91,5 +102,5 @@ export function useRecorder() {
   /** Reads the live recorder, not React state, so it is correct inside a handler that just called stop(). */
   const isRecording = useCallback(() => recorderRef.current?.state === 'recording', [])
 
-  return { state, elapsedMs, start, stop, isRecording }
+  return { state, elapsedMs, failure, start, stop, isRecording }
 }
