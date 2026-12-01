@@ -5,6 +5,8 @@ export interface Slide {
 
 export interface PdfResult {
   fileName: string
+  /** The uploaded file, kept in memory only so the slide viewer can render it. Null for the synthetic fixture slides. */
+  file: File | null
   pageCount: number
   slides: Slide[]
   /** Pages with no extractable text at all. */
@@ -45,14 +47,19 @@ function cleanText(raw: string): string {
     .join('\n')
 }
 
+/** Loads PDF.js and its worker on demand, so PDF.js is not in the initial bundle. Shared by text extraction and the slide viewer. */
+export async function loadPdfjs() {
+  const [pdfjs, { default: workerUrl }] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')])
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+  return pdfjs
+}
+
 /** Extracts the text of each page in the browser with PDF.js. Throws PdfError with a user-facing message. */
 export async function extractPdf(file: File): Promise<PdfResult> {
   if (!isPdfFile(file)) throw new PdfError(`"${file.name}" is not a PDF. Upload a .pdf file.`)
   if (file.size === 0) throw new PdfError('The file is empty.')
 
-  // Loaded on demand so PDF.js is not in the initial bundle.
-  const [pdfjs, { default: workerUrl }] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')])
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+  const pdfjs = await loadPdfjs()
 
   const data = new Uint8Array(await file.arrayBuffer())
   const task = pdfjs.getDocument({ data })
@@ -100,6 +107,7 @@ export async function extractPdf(file: File): Promise<PdfResult> {
 
     return {
       fileName: file.name,
+      file,
       pageCount: doc.numPages,
       slides,
       emptyPages,

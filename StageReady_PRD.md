@@ -1,7 +1,7 @@
 # StageReady — Product Requirements Document (PRD)
 
 **Version:** 2.0  
-**Status:** v1 flow ready for implementation. Milestone 2 closed as partially verified (see README). Live coaching mode (FR-09 to FR-13) is approved in scope but gated on the feasibility work in Milestone 8  
+**Status:** v1 flow ready for implementation. Milestone 2 closed as partially verified (see README). Live coaching mode (FR-09 to FR-13) is approved in scope. Milestone 8 research is done and Design B is approved (Scribe Realtime, Gemini, text to speech). Milestone 9 builds it in steps  
 **Product type:** Voice-first AI presentation simulator  
 **Target:** Hackathon MVP  
 **Primary platform:** Web application (local demo)
@@ -328,6 +328,19 @@ Numeric values below are starting values. Each must be a named constant in one c
 
 **Description:** The AI audience member speaks short coaching feedback tied to the slide the user just finished.
 
+**Implementation (v2.0, approved by the product owner): the coach is one-way spoken feedback, not a conversational agent.**
+- Speech to text: ElevenLabs Scribe Realtime transcribes the presenter live and gives word timestamps, which assign words to slides.
+- Decision and wording: the backend asks Google Gemini (structured output, validated, one retry) whether feedback is due and what to say.
+- Voice: ElevenLabs text to speech speaks the feedback text. Text to speech is called only after the guardrails in FR-12 pass.
+- No ElevenLabs agent session is opened during the presentation. The Q&A after the presentation (FR-06) remains an ElevenLabs agent session and is unchanged.
+- The presenter cannot reply to the coach in v2.0. The feedback is one-way.
+- Why not an agent session (found in the Milestone 8 research, see the README):
+  1. Silence cannot be guaranteed. An agent answers each detected end of a user turn, and the `skip_turn` tool is chosen by the agent's language model, so it is not a guarantee. The PRD requires the AI to speak only on the triggers below.
+  2. Trigger messages count as user speech. The only documented way to make an agent take a turn is `sendUserMessage`, which the docs describe as a user message. It would appear as presenter speech in the transcript and history.
+  3. Billing is by connection time. An agent session is billed from connect to disconnect for the whole presentation, and a presenter who talks continuously gets no silence discount. The Free plan has 15 agent minutes a month.
+- Silence is guaranteed by construction: nothing is spoken unless the app calls the text-to-speech route.
+- Configuration: `ELEVENLABS_COACH_VOICE_ID` in `backend/.env`, ideally the same voice as the Q&A agent.
+
 What counts as a trigger (the only reasons feedback is given in "Only when a problem is detected" option):
 - **Pace too fast** or **too slow**, computed by the app as words per minute (words spoken on the slide divided by time on the slide). Starting thresholds: above 170 WPM is too fast, below 110 WPM is too slow.
 - **Too much jargon**: unexplained technical terms that the selected persona would not know. Judged by the model from the slide text and the spoken transcript for that slide.
@@ -335,16 +348,16 @@ What counts as a trigger (the only reasons feedback is given in "Only when a pro
 
 When feedback is given:
 - Only after a slide change (the user moves away from a slide), or when the user clicks **Coach me on this slide** (see below).
-- Never while the user is mid-sentence. If speech is still in progress at the slide change, wait until the user pauses. The pause detection method is a Milestone 8 question.
+- Never while the user is mid-sentence. If speech is still in progress at the slide change, wait until the user pauses. The user counts as mid-sentence while the live transcript changed within the last `COACHING_SPEECH_PAUSE_MS` (starting value 1500 ms).
 - In "Every slide" option, feedback is allowed after each qualifying slide, including when no trigger fired (in that case it may be brief positive or neutral feedback).
 
 Content rules:
-- Spoken, short: at most two or three sentences. Starting cap: about 15 seconds of speech.
+- Spoken, short: at most two or three sentences. Starting cap: about 15 seconds of speech, set as `FEEDBACK_MAX_WORDS = 35` words.
 - Names the slide it refers to (for example "On that last slide...").
 - Based only on the transcript, the slide text, and computed pace. It must not comment on nervousness, emotion, tone, confidence, eye contact, or body language, because only a transcript is available.
 - It must not judge factual correctness in this version.
 - It must not invent facts about the presentation.
-- Bracketed delivery tags are stripped from agent text before display or storage, as in FR-06.
+- Bracketed delivery tags such as `[thoughtful]` are stripped from the feedback text before it is displayed, spoken or stored, as in FR-06.
 - The persona (FR-03) shapes the style of the feedback.
 
 **Coach me on this slide button:**
@@ -368,7 +381,8 @@ Additional rules:
 - Slides skipped by the user, or left under the dwell or word thresholds, produce no feedback and are not treated as an error.
 - If a slide change happens while a feedback turn is in progress or in cooldown, that slide's feedback is dropped, not queued. A queue would produce feedback about slides the user has already left.
 - A control to switch coaching off mid-presentation is not part of v2.0.
-- The word count and WPM come from the transcript source chosen in Milestone 8. If no reliable per-slide transcript exists, the WPM trigger is disabled and not guessed.
+- The word count and WPM come from the Scribe Realtime transcript and its word timestamps. Words committed while the coach's audio is playing are discarded, so the coach's voice is never counted as the presenter. If the live transcript is unavailable, the WPM trigger is disabled and not guessed.
+- A session time cap limits live coaching: `COACHING_SESSION_CAP_SECONDS = 600`, enforced by ElevenLabs through the Scribe Realtime token. When it is reached only coaching ends. The recording and the presentation continue until the user clicks End Presentation.
 
 ### FR-13: Coaching Capture and Report
 
@@ -478,6 +492,8 @@ ELEVENLABS_AGENT_ID=
 GEMINI_API_KEY=
 ```
 
+Live coaching (v2.0) adds one optional variable: `ELEVENLABS_COACH_VOICE_ID`, the voice used for spoken coaching feedback.
+
 ### Required credentials
 
 **ElevenLabs**
@@ -510,6 +526,9 @@ The following are proposed internal Express routes, not external provider endpoi
 | POST | `/api/agent/session` | Generate secure agent connection details and apply the persona prompt and session context as overrides |
 | POST | `/api/evaluate` | Generate final evaluation report |
 | GET | `/api/health` | Check backend availability |
+| POST | `/api/coach/scribe-token` | (Live coaching, proposed) Create a single-use Scribe Realtime token with a session cap |
+| POST | `/api/coach/feedback` | (Live coaching, proposed) Ask Gemini whether feedback is due for the finished slide, and what to say |
+| POST | `/api/coach/speak` | (Live coaching, proposed) Convert the feedback text to speech with ElevenLabs text to speech |
 
 The implementation may adjust these routes if the SDK requires a different flow, but changes must preserve the functional requirements.
 
@@ -599,7 +618,7 @@ The application must handle:
 - Malformed Gemini response.
 - Network disconnection.
 - (Live coaching) PDF page rendering failure.
-- (Live coaching) Coaching agent connection failure or rejected override during the presentation. The presentation recording must continue and the user is told coaching is unavailable. Coaching failure must never lose the recording.
+- (Live coaching) Failure of the live transcript connection (Scribe Realtime), of the Gemini coach request, or of text to speech during the presentation. The presentation must continue and the user is told coaching is unavailable. Coaching failure must never lose the recording.
 - (Live coaching) No reliable per-slide transcript available, so WPM cannot be computed.
 
 Errors should be presented in understandable language. The application should not silently fail or display fabricated evaluation results.
@@ -697,26 +716,27 @@ Do not proceed to extensive UI work until this milestone is proven.
 - Prepare the final demo.
 
 ### Milestone 8 — Live Coaching Feasibility (v2.0)
-Documents and research first. No feature code until the product owner accepts the findings. Verify against official documentation or a small test, and record results in the README:
-- How the user's speech is transcribed during the presentation, per slide, with low enough delay to coach after a slide change. Options to check: the ElevenLabs agent session's user transcripts, a Scribe real-time or chunked approach, or browser speech recognition. Do not assume any of them exists or fits.
-- How the single microphone is shared between the MediaRecorder (full-presentation audio, FR-04) and any live transcription or agent session. The AGENTS.md rule about two microphone consumers in one tab applies.
-- How the ElevenLabs agent can be made to speak only when the app asks, and stay silent otherwise (for example whether text or contextual input from the app can trigger a spoken turn, and whether the agent can be prevented from answering the user's own speech). Check the SDK's documented methods.
-- Whether per-turn context (slide number, slide text, WPM) can be sent to the session, and whether the system prompt override suffices.
-- Behaviour if the user keeps speaking while the agent is speaking feedback.
-- Credit and call-minute cost of keeping an agent session open for up to 20 minutes, and the plan needed for a demo.
-- Whether the presentation can continue straight into the Q&A without reconnecting, or needs a second session.
-- Outcome: either a go decision with the chosen approach, or the smallest viable alternative.
+Documents and research only. Done for the documents: the findings are in the README ("Live coaching feasibility findings"). Questions researched:
+- How the user's speech is transcribed during the presentation, per slide, with low enough delay to coach after a slide change.
+- How the single microphone is shared between the MediaRecorder (FR-04) and live transcription.
+- Whether an ElevenLabs agent can be kept silent and made to speak on the app's request.
+- Whether per-turn context can be sent to a session, and what an agent session costs over 20 minutes.
+- Whether the presentation can continue into the Q&A without reconnecting.
+
+**Outcome (v2.0, approved by the product owner): Design B.** The coach is Scribe Realtime plus Gemini plus ElevenLabs text to speech, with no agent session during the presentation (see FR-11 for the reasons). The Q&A stays an ElevenLabs agent session and Silent mode is unchanged.
+
+Items from the research that were not verified live carry into Milestone 9, step 3 (the live spike), and are listed in the README: one microphone stream shared with the recorder and Scribe Realtime, slide assignment accuracy, plan availability and credit cost of Scribe Realtime and text to speech, the Scribe Realtime session limit and model id, realtime transcript quality, echo from coach audio, and delay from slide change to spoken feedback. The live spike must be approved by the product owner before it runs, and it runs only behind a user click.
 
 ### Milestone 9 — Live Coaching Implementation (v2.0)
-Starts only after Milestone 8 is accepted.
-- Mode selector and coaching option on Setup (FR-09).
-- Slide viewer with PDF.js, Previous and Next (FR-10).
-- Per-slide tracking of time, words, and WPM.
-- Guardrail logic in one tested module with its constants (FR-12).
-- Coaching feedback and the on-demand button (FR-11).
-- Coaching log sent to `/api/evaluate` and the optional report section (FR-13).
-- Fixture mode for coaching: replay a saved coaching exchange without calling ElevenLabs.
-- Regression check that Silent mode is unchanged.
+Starts after the Milestone 8 outcome above. Build in this order. Each step must build and keep Silent mode unchanged.
+1. **Slide viewer (no credits).** Mode selector on Setup (FR-09). Slide viewer with PDF.js, Previous, Next and a slide counter (FR-10). Constants in `frontend/src/coaching/coachingConfig.ts`. No recording and no coaching.
+2. **Guardrails and fixture (no credits).** Guardrail logic in one tested module (FR-12), driven by `fixtures/coaching-session.json`.
+3. **Live per-slide words spike (uses credits, behind a user click, needs product owner approval).** Backend route that creates a Scribe Realtime token with `max_session_duration_seconds`. Per-slide words and WPM shown on screen. Settles the open items from Milestone 8, including whether the MediaRecorder is still needed in Live coaching (README open question).
+4. **Coach me on this slide (FR-11).** Backend routes for the Gemini coach request and for text to speech. Caption and audio.
+5. **Automatic triggers**, then the "every slide" option.
+6. **Report integration (FR-13).** Coaching log sent to `/api/evaluate` and the optional report section.
+- Fixture mode for coaching throughout: replay a saved session without calling ElevenLabs or Gemini.
+- Regression check that Silent mode is unchanged after every step.
 
 ---
 
@@ -793,6 +813,12 @@ Every major product and technical decision should support that experience:
 - Guardrails recorded in FR-12: minimum words (20), minimum dwell (5 s), cooldown (30 s), no repeat feedback for a covered slide. Values are starting values and are named constants. The pace thresholds (170 and 110 WPM) are also starting values proposed in this revision and are not yet validated.
 - Added Section 8 UI changes, Section 9 error cases, and Section 12 completion criteria for Live coaching.
 - Added Milestone 8 (feasibility research) and Milestone 9 (implementation). No coaching code until Milestone 8 is accepted.
+
+**v2.0 update after the Milestone 8 research (product owner decision):**
+- The coach is Design B: Scribe Realtime, Gemini and ElevenLabs text to speech. It is one-way spoken feedback, not a conversational agent. Reasons: silence cannot be guaranteed with an agent, trigger messages count as user speech, and agent sessions are billed by connection time.
+- The Q&A (FR-06) stays an ElevenLabs agent session. Silent mode is unchanged.
+- FR-11, FR-12, Section 9 and Milestones 8 and 9 updated. Milestone 9 now lists the build order. New constants: `FEEDBACK_MAX_WORDS = 35`, `COACHING_SPEECH_PAUSE_MS = 1500`, `COACHING_SESSION_CAP_SECONDS = 600`.
+- Section 7 lists the proposed coach routes and Section 6 the new `ELEVENLABS_COACH_VOICE_ID`.
 - Section 13 renamed from "Instructions for Codex" to "Instructions for coding agents".
 
 ## Appendix: Revision Notes (v1.2)

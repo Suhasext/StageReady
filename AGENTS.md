@@ -7,7 +7,7 @@ Instructions for coding agents working in this repository.
 - `StageReady_PRD.md` is the product source of truth. Read it before implementing any feature.
 - If this file and the PRD conflict, the PRD wins. Tell the user about the conflict.
 - Follow the milestone order in PRD Section 11. Milestone 2 (voice feasibility) was closed as partially verified by the product owner; its findings are in the README. Later milestones proceed in order.
-- PRD v2.0 adds the Live coaching mode (FR-09 to FR-13). Milestone 8 (feasibility, documents only) must be accepted by the user before any Live coaching code is written in Milestone 9.
+- PRD v2.0 adds the Live coaching mode (FR-09 to FR-13). The product owner approved Design B for the coach: Scribe Realtime, Gemini and ElevenLabs text to speech. The coach is one-way spoken feedback and is not an ElevenLabs agent session. Build it in the Milestone 9 step order. Step 3 (live spike) needs the user's approval before it runs.
 
 ## What this project is
 
@@ -32,6 +32,7 @@ This is a two-person hackathon MVP for a local demo. Simple and working beats cl
 | Backend | Node.js + Express (TypeScript preferred) |
 | Transcription | ElevenLabs Scribe |
 | Voice Q&A | ElevenLabs Conversational Agents via the ElevenLabs React SDK |
+| Live coaching (v2.0) | ElevenLabs Scribe Realtime (speech to text), Gemini (decision and wording), ElevenLabs text to speech (voice). No agent session. |
 | Evaluation | Google Gemini API |
 | State | Frontend React state. No database. The backend stays stateless. |
 
@@ -61,6 +62,7 @@ npm run build
 npm install
 npm run dev        # Vite dev server
 npm run lint
+npm test           # coaching guardrail unit tests (Node's built-in test runner, no extra dependency)
 npm run build      # Must pass before a milestone is considered done
 ```
 
@@ -96,12 +98,12 @@ Run the type-check, lint and build for any project you changed before finishing 
 - **Q&A transcript:** verify how the ElevenLabs SDK exposes it, or use the documented conversation-history API or webhook. Do not assume an undocumented method exists. Use the SDK `onMessage` callback for live display, and the conversation history API (polled until `status` is `done`) as the transcript sent to Gemini.
 - **Delivery tags:** always strip bracketed delivery tags such as `[thoughtful]` or `[curious]` from agent text before it is displayed or evaluated.
 - **Fixtures first:** build and test with fixtures (saved transcripts) by default. The synthetic fixtures live in `/fixtures`, and fixture mode replays them instead of calling ElevenLabs (see the README).
-- **Credits:** any call to ElevenLabs that consumes credits (transcription, agent sessions) must sit behind an explicit flag or button and must never run automatically, for example on page load, in a test, or in a build step.
+- **Credits:** any call to ElevenLabs that consumes credits must sit behind an explicit flag or button and must never run automatically, for example on page load, in a test, or in a build step. This covers batch transcription (Scribe), agent sessions, **Scribe Realtime** (creating its token and opening the connection) and **text to speech**. Each of these starts only from a user click (for example Start recording or Coach me on this slide), never on page load, in tests, in builds, or in fixture mode.
 - **Evaluation:** use Gemini structured output with a response schema. Validate the result on the backend and retry once if malformed. Never show fabricated results when validation fails. Show an error.
 - **Delivery metrics:** only report what can be computed reliably, such as words per minute from word count and recorded duration. If there is no reliable data, return Delivery as "not assessed". Never comment on tone, confidence, or body language.
 - **Privacy:** do not write audio, transcripts, or PDFs to disk or logs. Keep them in memory only.
-- **Live coaching technical approach is unverified.** How per-slide speech is transcribed live, how the microphone is shared with the MediaRecorder, and how the agent is made to speak only on request are Milestone 8 questions. Do not write code for them, and do not assume SDK methods exist, until the findings are recorded in the README and the user accepts them.
-- **Live coaching credits:** opening a coaching agent session consumes ElevenLabs credits. It must start only from the user clicking Start Presentation in Live coaching mode, never on page load, in tests, or in builds. Fixture mode replays a saved coaching exchange instead.
+- **Live coaching technical approach (Design B, approved):** Scribe Realtime transcribes the presenter, the backend asks Gemini whether feedback is due, and ElevenLabs text to speech speaks it. Do not open an ElevenLabs agent session for coaching. Some parts are still unverified live (see the README open items): sharing one microphone with the recorder, slide assignment from word timestamps, plan availability, the Scribe Realtime session limit and model id. Do not write code that depends on them, and do not assume SDK behaviour, until the live spike (Milestone 9 step 3) is approved and its results are in the README.
+- **Live coaching credits:** Scribe Realtime and text to speech consume ElevenLabs credits. The Scribe Realtime token route and connection start only from the user clicking Start recording in Live coaching mode. Text to speech is called only after the guardrails pass, or when the user clicks Coach me on this slide. Neither runs on page load, in tests, in builds, or in fixture mode. Fixture mode replays a saved coaching session instead. Every Scribe Realtime token must set `max_session_duration_seconds` from `COACHING_SESSION_CAP_SECONDS`.
 - **Silent mode regression:** any Live coaching change must leave the Silent flow untouched. Check it before finishing.
 
 ## Backend API routes

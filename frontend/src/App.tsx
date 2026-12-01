@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { CoachingPresentationPage } from './coaching/CoachingPresentationPage'
 import { ApiRequestError } from './feasibility/api'
 import FeasibilityPage from './feasibility/FeasibilityPage'
 import { FIXTURE_MODE_DEFAULT } from './fixtures'
@@ -108,6 +109,15 @@ export default function App() {
           onResult={setQaResult}
           onGenerateReport={generateReport}
         />
+      </>
+    )
+  }
+
+  if (view === 'presentation' && setup && setup.mode === 'coaching') {
+    return (
+      <>
+        {toggle}
+        <CoachingPresentationPage key={sessionId} setup={setup} fixtureMode={fixtureMode} onBack={() => setView('setup')} />
       </>
     )
   }

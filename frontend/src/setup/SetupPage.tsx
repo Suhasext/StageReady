@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { DEFAULT_PRESENTATION_MODE, type PresentationMode } from '../coaching/coachingConfig'
 import { FIXTURE_BACKGROUND, FIXTURE_FILE_NAME, FIXTURE_SLIDES } from '../fixtures'
 import { MIN_PAGE_CHARS, PdfError, extractPdf, type PdfResult } from './pdf'
 import { PERSONA_CARDS, type Persona } from './personas'
@@ -8,6 +9,7 @@ import { PreflightStatus } from './PreflightStatus'
 function fixturePdfResult(): PdfResult {
   return {
     fileName: FIXTURE_FILE_NAME,
+    file: null,
     pageCount: FIXTURE_SLIDES.length,
     slides: FIXTURE_SLIDES,
     emptyPages: [],
@@ -20,7 +22,22 @@ export interface SetupData {
   pdf: PdfResult
   background: string
   persona: Persona
+  /** Silent (default) or Live coaching. Held in memory only. */
+  mode: PresentationMode
 }
+
+const MODE_CARDS: { id: PresentationMode; name: string; description: string }[] = [
+  {
+    id: 'silent',
+    name: 'Silent',
+    description: 'The AI audience stays silent while you present. You record your talk, then face the spoken Q&A.',
+  },
+  {
+    id: 'coaching',
+    name: 'Live coaching',
+    description: 'You present by moving through your own slides, and the AI audience gives short spoken feedback on pace, jargon and clarity.',
+  },
+]
 
 const BACKGROUND_PLACEHOLDER =
   "Tell us a little about yourself, your familiarity with this topic, and what this presentation is about. For example, whether you're a student presenting a college project or a founder pitching an idea."
@@ -50,6 +67,7 @@ export function SetupPage({
   const [uploadError, setUploadError] = useState<UploadError | null>(null)
   const [background, setBackground] = useState(initial?.background ?? '')
   const [persona, setPersona] = useState<Persona | null>(initial?.persona ?? null)
+  const [mode, setMode] = useState<PresentationMode>(initial?.mode ?? DEFAULT_PRESENTATION_MODE)
   const inputRef = useRef<HTMLInputElement>(null)
   const latestFile = useRef(0)
 
@@ -234,12 +252,42 @@ export function SetupPage({
         </div>
       </section>
 
+      <section className="space-y-3 rounded-lg border border-slate-300 bg-white p-4">
+        <h2 className="text-lg font-semibold text-slate-800">4. Choose a mode</h2>
+        <div role="radiogroup" aria-label="Presentation mode" className="grid gap-3 sm:grid-cols-2">
+          {MODE_CARDS.map((m) => {
+            const selected = mode === m.id
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setMode(m.id)}
+                className={`rounded-lg border-2 p-3 text-left ${selected ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200 hover:border-slate-400'}`}
+              >
+                <p className="font-semibold text-slate-900">
+                  {m.name}
+                  {m.id === DEFAULT_PRESENTATION_MODE && <span className="ml-2 text-xs font-normal text-slate-500">(default)</span>}
+                </p>
+                <p className="text-sm text-slate-700">{m.description}</p>
+              </button>
+            )
+          })}
+        </div>
+        {mode === 'coaching' && (
+          <p className="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+            Live coaching is being built in steps. Right now it shows your slides with Next and Previous only. It does not record, listen or give feedback yet.
+          </p>
+        )}
+      </section>
+
       <div className="space-y-1">
         <button
           type="button"
           disabled={!canStart}
           onClick={() => {
-            if (pdf && persona) onStart({ pdf, background: background.trim(), persona })
+            if (pdf && persona) onStart({ pdf, background: background.trim(), persona, mode })
           }}
           className="w-full rounded-lg bg-indigo-600 px-4 py-3 text-lg font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
         >
