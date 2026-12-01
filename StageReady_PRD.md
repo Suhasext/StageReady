@@ -1,7 +1,7 @@
 # StageReady — Product Requirements Document (PRD)
 
-**Version:** 1.2  
-**Status:** Ready for implementation. Milestone 2 closed as partially verified (see README)  
+**Version:** 2.0  
+**Status:** v1 flow ready for implementation. Milestone 2 closed as partially verified (see README). Live coaching mode (FR-09 to FR-13) is approved in scope but gated on the feasibility work in Milestone 8  
 **Product type:** Voice-first AI presentation simulator  
 **Target:** Hackathon MVP  
 **Primary platform:** Web application (local demo)
@@ -19,6 +19,12 @@ Users upload their presentation slides as a PDF, provide a short description of 
 The user then delivers their presentation verbally. Once finished, an AI audience member asks relevant questions through voice interaction, listens to the user's answers, and asks follow-up questions.
 
 Finally, the application generates a feedback report evaluating the user's presentation and their responses.
+
+**Modes (v2.0).** The user chooses one of two presentation modes on the Setup page:
+- **Silent** (default): the behaviour described above. The AI stays silent while the user presents.
+- **Live coaching**: the user presents while stepping through their own slides, and the AI audience member gives short spoken coaching feedback after slides, under strict guardrails (FR-09 to FR-13). The Q&A and report still follow.
+
+Everything in this PRD that does not mention Live coaching describes Silent mode and is unchanged.
 
 ### 1.2 Core idea
 
@@ -63,6 +69,12 @@ StageReady aims to simulate this experience.
 12. User ends the Q&A session.
 13. Gemini generates the final evaluation report.
 14. User views the report.
+
+**Live coaching variant (v2.0).** Steps 1 to 3 are the same. Then:
+- In step 4 the user also selects the mode (Silent or Live coaching).
+- In step 5 the Presentation page shows the user's slides with Previous and Next controls.
+- In step 6 the user presents by moving through the slides. After some slide changes, or when the user clicks **Coach me on this slide**, the AI audience member speaks short coaching feedback about the slide just finished.
+- Steps 7 to 14 are unchanged. The coaching exchange is added to the data sent for the report.
 
 ---
 
@@ -150,9 +162,9 @@ Requirements:
 - Preserve the captured audio until processing is complete.
 
 Important behaviour:
-- The AI must not interrupt the user during the presentation.
-- Silence must not automatically end the presentation.
-- The presentation ends only when the user explicitly clicks the button.
+- In Silent mode the AI must not interrupt the user during the presentation. In Live coaching mode the AI speaks only as defined in FR-11.
+- Silence must not automatically end the presentation, in either mode.
+- The presentation ends only when the user explicitly clicks the button, in either mode.
 - Handle microphone permission denial and recording failures gracefully.
 
 Additional requirements:
@@ -284,6 +296,97 @@ The report page should include:
 The report should be readable and easy to navigate.
 
 No historical report tracking is required.
+
+---
+
+### Live coaching mode (v2.0)
+
+FR-09 to FR-13 apply only when the user selects Live coaching. Silent mode ignores them.
+
+Numeric values below are starting values. Each must be a named constant in one config file so it can be tuned without code changes elsewhere.
+
+### FR-09: Mode Selection
+
+- The Setup page has a mode selector with two options: **Silent** and **Live coaching**.
+- Silent is the default. The selection is held in frontend state only and is not persisted.
+- Silent mode must behave exactly as specified in FR-01 to FR-08.
+- When Live coaching is selected, show two coaching options:
+  - **Every slide**: feedback is allowed after every qualifying slide change.
+  - **Only when a problem is detected**: feedback is given only if a trigger in FR-11 fires. This is the default.
+- Starting Live coaching requires the same inputs as Silent mode (a valid PDF, persona choice). The PDF must be renderable (see FR-10).
+
+### FR-10: Slide Viewer
+
+- In Live coaching, the Presentation page renders the user's uploaded PDF pages in the browser with PDF.js.
+- Provide **Previous** and **Next** controls and a visible "slide N of M" indicator. Keyboard arrow keys may also be supported.
+- The user presents by moving through the slides. Slide changes are the unit for coaching feedback.
+- The slide viewer must record, for every slide, the time spent on it and the transcript text spoken while it was displayed. This is held in memory only.
+- If a page cannot be rendered, show a clear error and offer to continue in Silent mode. Do not fail silently.
+- The End Presentation button and recording timer remain visible, as in Silent mode.
+
+### FR-11: Live Coaching Feedback
+
+**Description:** The AI audience member speaks short coaching feedback tied to the slide the user just finished.
+
+What counts as a trigger (the only reasons feedback is given in "Only when a problem is detected" option):
+- **Pace too fast** or **too slow**, computed by the app as words per minute (words spoken on the slide divided by time on the slide). Starting thresholds: above 170 WPM is too fast, below 110 WPM is too slow.
+- **Too much jargon**: unexplained technical terms that the selected persona would not know. Judged by the model from the slide text and the spoken transcript for that slide.
+- **Unclear explanation**: the spoken explanation of the slide is vague, circular, or does not connect to the slide content. Judged by the model.
+
+When feedback is given:
+- Only after a slide change (the user moves away from a slide), or when the user clicks **Coach me on this slide** (see below).
+- Never while the user is mid-sentence. If speech is still in progress at the slide change, wait until the user pauses. The pause detection method is a Milestone 8 question.
+- In "Every slide" option, feedback is allowed after each qualifying slide, including when no trigger fired (in that case it may be brief positive or neutral feedback).
+
+Content rules:
+- Spoken, short: at most two or three sentences. Starting cap: about 15 seconds of speech.
+- Names the slide it refers to (for example "On that last slide...").
+- Based only on the transcript, the slide text, and computed pace. It must not comment on nervousness, emotion, tone, confidence, eye contact, or body language, because only a transcript is available.
+- It must not judge factual correctness in this version.
+- It must not invent facts about the presentation.
+- Bracketed delivery tags are stripped from agent text before display or storage, as in FR-06.
+- The persona (FR-03) shapes the style of the feedback.
+
+**Coach me on this slide button:**
+- Visible in Live coaching on the Presentation page.
+- Requests feedback for the slide currently displayed, using what the user has said on it so far.
+- Bypasses the minimum-dwell and cooldown guardrails, because the user asked. It does not bypass the minimum-words guardrail: if the user has said too little, show a short message instead ("Say a bit more on this slide first") and do not call the AI.
+- After on-demand feedback, that slide counts as covered (see FR-12).
+
+### FR-12: Coaching Guardrails
+
+All guardrails apply to automatic feedback. They exist to prevent the AI from nagging.
+
+| Guardrail | Rule | Starting value |
+|---|---|---|
+| Minimum words | Feedback only if the user spoke at least this many words on the slide | `MIN_WORDS_PER_SLIDE = 20` |
+| Minimum dwell | Ignore slides the user left within this time (fast flicking) | `MIN_SLIDE_DWELL_SECONDS = 5` |
+| Cooldown | Minimum time between the end of one feedback turn and the start of the next | `COACHING_COOLDOWN_SECONDS = 30` |
+| No repeats | A slide that already received feedback does not receive automatic feedback again when the user returns to it | n/a |
+
+Additional rules:
+- Slides skipped by the user, or left under the dwell or word thresholds, produce no feedback and are not treated as an error.
+- If a slide change happens while a feedback turn is in progress or in cooldown, that slide's feedback is dropped, not queued. A queue would produce feedback about slides the user has already left.
+- A control to switch coaching off mid-presentation is not part of v2.0.
+- The word count and WPM come from the transcript source chosen in Milestone 8. If no reliable per-slide transcript exists, the WPM trigger is disabled and not guessed.
+
+### FR-13: Coaching Capture and Report
+
+- Each coaching turn is stored in frontend state with: slide number, trigger reason (or "on demand" or "every slide"), the spoken text of the feedback, the user's per-slide word count and WPM, and the time it occurred.
+- The coaching log, with the per-slide transcript text and timings, is sent to `/api/evaluate` together with the existing inputs.
+- The report may use the coaching log as additional evidence, for example whether the user addressed earlier feedback on later slides. It must still follow the FR-07 rules (no claims about tone, confidence, or body language).
+- The report schema gains an optional "Live coaching" section, present only for Live coaching sessions. Its exact fields are set in Milestone 9.
+- After the presentation ends, the existing flow continues unchanged: transcription (if not already complete), Q&A voice session, and report.
+- The coaching exchange must be kept in memory only. No audio, transcripts, or PDFs are written to disk or logs.
+
+**Acceptance criteria (FR-09 to FR-13):**
+- Silent mode, started from the default selection, behaves identically to v1.2.
+- In Live coaching, the user can step through their slides and the AI never speaks during a slide in which the user has spoken fewer than `MIN_WORDS_PER_SLIDE` words, unless asked via the button (which still enforces the word minimum).
+- Flicking through slides quickly produces no feedback.
+- Returning to a covered slide produces no second automatic feedback.
+- Two feedback turns are never closer together than the cooldown, except on-demand ones.
+- The presentation ends only when the user clicks End Presentation.
+- The final report receives the coaching log.
 
 ---
 
@@ -421,6 +524,7 @@ Contains:
 - PDF upload area.
 - Background description text area.
 - Four audience persona cards.
+- (v2.0) Mode selector: Silent (default) or Live coaching, with the coaching option (Every slide, or Only when a problem is detected) shown when Live coaching is selected.
 - Start Presentation button.
 
 ### Page 2: Presentation
@@ -432,7 +536,13 @@ Contains:
 - End Presentation button.
 - Clear microphone status.
 
-No AI speech or interruptions during this phase.
+Silent mode: no AI speech or interruptions during this phase.
+
+Live coaching mode (v2.0) also contains:
+- The current slide, rendered from the user's PDF.
+- Previous and Next controls and a "slide N of M" indicator.
+- A **Coach me on this slide** button.
+- A clear AI state (silent, speaking feedback, cooldown) and a short text display of the latest feedback.
 
 ### Page 3: Audience Interaction
 
@@ -488,6 +598,9 @@ The application must handle:
 - Gemini API failure.
 - Malformed Gemini response.
 - Network disconnection.
+- (Live coaching) PDF page rendering failure.
+- (Live coaching) Coaching agent connection failure or rejected override during the presentation. The presentation recording must continue and the user is told coaching is unavailable. Coaching failure must never lose the recording.
+- (Live coaching) No reliable per-slide transcript available, so WPM cannot be computed.
 
 Errors should be presented in understandable language. The application should not silently fail or display fabricated evaluation results.
 
@@ -502,8 +615,8 @@ The following must NOT be implemented unless explicitly approved:
 - Database integration.
 - Persistent session history.
 - Public deployment.
-- Real-time AI interruption during presentations.
-- Live coaching while the user speaks.
+- Real-time AI interruption during presentations in Silent mode. (v2.0: allowed in Live coaching mode only, as defined in FR-11 and FR-12.)
+- Live coaching while the user speaks in Silent mode. (v2.0: allowed in Live coaching mode only. Coaching still never starts mid-sentence.)
 - Continuous delivery analytics.
 - Difficulty selection.
 - Custom persona creation.
@@ -513,6 +626,7 @@ The following must NOT be implemented unless explicitly approved:
 - Multiple simultaneous users.
 - Progress tracking across sessions.
 - Payment or subscription functionality.
+- (Live coaching, not in v2.0) Detecting nervousness or emotion, or judging factual correctness of what the user says.
 
 The goal is a functional, demonstrable MVP.
 
@@ -582,6 +696,28 @@ Do not proceed to extensive UI work until this milestone is proven.
 - Fix blocking issues.
 - Prepare the final demo.
 
+### Milestone 8 — Live Coaching Feasibility (v2.0)
+Documents and research first. No feature code until the product owner accepts the findings. Verify against official documentation or a small test, and record results in the README:
+- How the user's speech is transcribed during the presentation, per slide, with low enough delay to coach after a slide change. Options to check: the ElevenLabs agent session's user transcripts, a Scribe real-time or chunked approach, or browser speech recognition. Do not assume any of them exists or fits.
+- How the single microphone is shared between the MediaRecorder (full-presentation audio, FR-04) and any live transcription or agent session. The AGENTS.md rule about two microphone consumers in one tab applies.
+- How the ElevenLabs agent can be made to speak only when the app asks, and stay silent otherwise (for example whether text or contextual input from the app can trigger a spoken turn, and whether the agent can be prevented from answering the user's own speech). Check the SDK's documented methods.
+- Whether per-turn context (slide number, slide text, WPM) can be sent to the session, and whether the system prompt override suffices.
+- Behaviour if the user keeps speaking while the agent is speaking feedback.
+- Credit and call-minute cost of keeping an agent session open for up to 20 minutes, and the plan needed for a demo.
+- Whether the presentation can continue straight into the Q&A without reconnecting, or needs a second session.
+- Outcome: either a go decision with the chosen approach, or the smallest viable alternative.
+
+### Milestone 9 — Live Coaching Implementation (v2.0)
+Starts only after Milestone 8 is accepted.
+- Mode selector and coaching option on Setup (FR-09).
+- Slide viewer with PDF.js, Previous and Next (FR-10).
+- Per-slide tracking of time, words, and WPM.
+- Guardrail logic in one tested module with its constants (FR-12).
+- Coaching feedback and the on-demand button (FR-11).
+- Coaching log sent to `/api/evaluate` and the optional report section (FR-13).
+- Fixture mode for coaching: replay a saved coaching exchange without calling ElevenLabs.
+- Regression check that Silent mode is unchanged.
+
 ---
 
 ## 12. Definition of Done
@@ -602,9 +738,18 @@ StageReady V1 is considered complete when:
 - The report displays scores, strengths, weaknesses, and recommendations.
 - The entire workflow works without requiring authentication or a database.
 
+**Live coaching (v2.0) is done when:**
+- Silent mode still passes every check above, unchanged.
+- The mode selector works and Silent is the default.
+- The user can present through their PDF slides with Previous and Next.
+- Coaching feedback is spoken after qualifying slide changes and on demand, and respects every guardrail in FR-12.
+- Coaching never speaks mid-sentence, never comments on emotion, tone, or body language, and never ends the presentation.
+- The coaching exchange reaches the report.
+- A coaching failure does not lose the recording.
+
 ---
 
-## 13. Instructions for Codex
+## 13. Instructions for coding agents
 
 This PRD is the primary source of truth for StageReady. Operational rules for coding agents are also in `AGENTS.md` in the repository root. If the two conflict, this PRD wins.
 
@@ -614,8 +759,8 @@ Follow these rules throughout development:
 2. Do not invent product features or expand the scope.
 3. Do not introduce authentication, databases, or deployment infrastructure.
 4. Do not substitute text-based Q&A for the required voice interaction.
-5. Do not allow the AI to interrupt the presentation in V1.
-6. Do not end a presentation automatically based on silence.
+5. Do not allow the AI to interrupt the presentation in Silent mode. In Live coaching mode the AI may speak only as defined in FR-11 and FR-12.
+6. Do not end a presentation automatically based on silence, in any mode.
 7. Do not expose API secrets in frontend code.
 8. Do not invent SDK methods, provider endpoints, or API parameters.
 9. Consult official documentation before implementing external API integrations.
@@ -639,6 +784,16 @@ Every major product and technical decision should support that experience:
 **Upload → Present → Face the Audience → Receive Feedback.**
 
 ---
+
+## Appendix: Revision Notes (v2.0)
+
+- Added a second, selectable presentation mode, **Live coaching** (FR-09 to FR-13). Silent mode stays the default and is unchanged. Scope change approved by the product owner.
+- Section 10: real-time AI interruption and live coaching are now out of scope for Silent mode only. Detecting nervousness or emotion and judging factual correctness remain out of scope for Live coaching.
+- FR-04: the AI-silence rule is scoped to Silent mode. The rule that a presentation ends only on a click of End Presentation applies to both modes.
+- Guardrails recorded in FR-12: minimum words (20), minimum dwell (5 s), cooldown (30 s), no repeat feedback for a covered slide. Values are starting values and are named constants. The pace thresholds (170 and 110 WPM) are also starting values proposed in this revision and are not yet validated.
+- Added Section 8 UI changes, Section 9 error cases, and Section 12 completion criteria for Live coaching.
+- Added Milestone 8 (feasibility research) and Milestone 9 (implementation). No coaching code until Milestone 8 is accepted.
+- Section 13 renamed from "Instructions for Codex" to "Instructions for coding agents".
 
 ## Appendix: Revision Notes (v1.2)
 

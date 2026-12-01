@@ -1,16 +1,22 @@
 # AGENTS.md — StageReady
 
-Instructions for coding agents (Codex and similar) working in this repository.
+Instructions for coding agents working in this repository.
 
 ## Source of truth
 
 - `StageReady_PRD.md` is the product source of truth. Read it before implementing any feature.
 - If this file and the PRD conflict, the PRD wins. Tell the user about the conflict.
 - Follow the milestone order in PRD Section 11. Milestone 2 (voice feasibility) was closed as partially verified by the product owner; its findings are in the README. Later milestones proceed in order.
+- PRD v2.0 adds the Live coaching mode (FR-09 to FR-13). Milestone 8 (feasibility, documents only) must be accepted by the user before any Live coaching code is written in Milestone 9.
 
 ## What this project is
 
 StageReady is a voice-first AI presentation simulator. A user uploads a PDF deck, picks an audience persona, records their presentation, then faces a spoken Q&A with an AI audience member and receives a structured feedback report.
+
+There are two presentation modes, chosen on the Setup page:
+
+- **Silent** (default): the AI stays silent while the user presents. This is the original flow and must keep working exactly as it does.
+- **Live coaching**: the user presents through their own PDF slides and the AI gives short spoken coaching feedback after slides, under the guardrails in PRD FR-11 and FR-12. The Q&A and report still follow.
 
 This is a two-person hackathon MVP for a local demo. Simple and working beats clever and complete.
 
@@ -62,11 +68,19 @@ Run the type-check, lint and build for any project you changed before finishing 
 
 ## Non-negotiable rules
 
-1. Do not invent product features or expand scope. Anything in PRD Section 10 (Out of Scope) is forbidden unless the user explicitly approves it.
+1. Do not invent product features or expand scope. Anything in PRD Section 10 (Out of Scope) is forbidden unless the user explicitly approves it. Live coaching (PRD v2.0) is approved only as written in FR-09 to FR-13.
 2. Do not add authentication, user profiles, a database, persistent history, or deployment infrastructure.
 3. The Q&A must be voice. Do not substitute a text chat for the spoken interaction.
-4. The AI must stay silent during the presentation. No interruptions, no live coaching.
-5. A presentation ends only when the user clicks **End Presentation**. Never end it automatically on silence. The 20-minute recording cap in FR-04 is a safety limit only.
+4. **Silent mode:** the AI must stay silent during the presentation. No interruptions, no live coaching.
+   **Live coaching mode (exception, and the only one):** the AI may speak during the presentation only when all of these hold:
+   - It is triggered by a slide change or by the user clicking **Coach me on this slide**. Never on a timer, never in reaction to silence.
+   - The user is not mid-sentence.
+   - The feedback is about the slide just finished, and is at most two or three short spoken sentences.
+   - The guardrails in PRD FR-12 pass (minimum words, minimum dwell, cooldown, no repeat for a covered slide). The button bypasses dwell and cooldown but not the minimum words.
+   - The feedback covers only pace (computed by the app), jargon, and unclear explanation. It never comments on nervousness, emotion, tone, confidence, or body language, and never judges factual correctness.
+   - Dropped feedback is not queued.
+   Guardrail values are named constants in one config file, not inline numbers.
+5. **Both modes:** a presentation ends only when the user clicks **End Presentation**. Never end it automatically on silence, on coaching activity, or when the last slide is reached. The 20-minute recording cap in FR-04 is a safety limit only. A coaching failure (agent connection, rejected override, rendering) must never stop or discard the recording.
 6. Never expose secret API keys in frontend code, the browser bundle, logs, or error messages.
 7. Do not invent SDK methods, provider endpoints, or API parameters. If you are not sure something exists, check the official documentation. If you cannot verify it, say so and do not guess.
 8. Do not silently change architectural decisions. If the PRD's approach does not work, explain why and propose the smallest alternative. Wait for approval for anything major.
@@ -86,6 +100,9 @@ Run the type-check, lint and build for any project you changed before finishing 
 - **Evaluation:** use Gemini structured output with a response schema. Validate the result on the backend and retry once if malformed. Never show fabricated results when validation fails. Show an error.
 - **Delivery metrics:** only report what can be computed reliably, such as words per minute from word count and recorded duration. If there is no reliable data, return Delivery as "not assessed". Never comment on tone, confidence, or body language.
 - **Privacy:** do not write audio, transcripts, or PDFs to disk or logs. Keep them in memory only.
+- **Live coaching technical approach is unverified.** How per-slide speech is transcribed live, how the microphone is shared with the MediaRecorder, and how the agent is made to speak only on request are Milestone 8 questions. Do not write code for them, and do not assume SDK methods exist, until the findings are recorded in the README and the user accepts them.
+- **Live coaching credits:** opening a coaching agent session consumes ElevenLabs credits. It must start only from the user clicking Start Presentation in Live coaching mode, never on page load, in tests, or in builds. Fixture mode replays a saved coaching exchange instead.
+- **Silent mode regression:** any Live coaching change must leave the Silent flow untouched. Check it before finishing.
 
 ## Backend API routes
 
