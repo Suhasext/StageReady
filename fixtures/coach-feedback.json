@@ -1,0 +1,21 @@
+{
+  "_synthetic": "SYNTHETIC FIXTURE. Hand-written stand-ins for the short coaching comment Gemini would return, one per reason code. Not real Gemini output. `{slide}` is replaced with the slide number. Used only in fixture mode, so the Live coaching page can show a comment without calling Gemini.",
+  "replies": {
+    "pace_fast": {
+      "speak": true,
+      "comment": "On slide {slide}, you went through that quite quickly. Pause after the key number so the audience can take it in."
+    },
+    "pace_slow": {
+      "speak": true,
+      "comment": "On slide {slide}, you spent a long time on one point. Pick up the pace and move on to what it means."
+    },
+    "slide_complete": {
+      "speak": true,
+      "comment": "On slide {slide}, that was clear. One thing to check: would someone new to this know the technical term you used?"
+    },
+    "manual": {
+      "speak": true,
+      "comment": "On slide {slide}, you asked for feedback. Try giving one plain-language example for the main idea before you move on."
+    }
+  }
+}

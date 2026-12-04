@@ -204,7 +204,7 @@ export function decideAfterSlideChange(state: TrackerState, option: CoachingOpti
 
 /**
  * "Coach me on this slide". It bypasses the problem check, the minimum dwell and the cooldown, because the user asked.
- * It does not bypass the minimum words, and it does not bypass "already covered" (decision recorded in the README).
+ * It does not bypass the minimum words. It is allowed on a slide that already got feedback (decision recorded in the README).
  * It uses everything said on the slide so far, across visits.
  */
 export function decideManual(state: TrackerState, nowMs: number): CoachDecision {
@@ -212,7 +212,6 @@ export function decideManual(state: TrackerState, nowMs: number): CoachDecision 
   if (slide === null) return skip(null, NO_DATA, 'no_slide')
   const stats = slideStats(state, slide, nowMs)
   if (state.feedbackInProgressSlide !== null) return skip(slide, stats, 'feedback_in_progress')
-  if (stats.feedbackGiven) return skip(slide, stats, 'already_covered')
   if (stats.words < MIN_WORDS_PER_SLIDE) return skip(slide, stats, 'too_few_words')
   return coach(slide, stats, 'manual', paceFlag(stats, true))
 }

@@ -16,7 +16,8 @@ cp .env.example .env     # then fill in the three keys (Windows: copy .env.examp
 npm install
 npm run dev              # http://localhost:5000, PORT from .env
 npm run typecheck        # tsc --noEmit
-npm run build            # tsc to dist/
+npm run build            # tsc to dist/ (test files excluded, see tsconfig.build.json)
+npm test                 # backend unit tests (Gemini retry, coaching comments), fake model, no network
 
 # Frontend (from /frontend)
 npm install
@@ -467,6 +468,316 @@ Dropping the recorder would have one real benefit: Scribe Realtime's own microph
 
 **How to settle it in the step 3 spike** (not run): record the same short speech with the recorder and Scribe Realtime, then compare the realtime transcript with a batch transcription of the recording. Count missing and wrong words, check the last segment arrives on End Presentation, and check what happens when the connection is cut mid-speech. If realtime is close to batch and the product owner accepts that a drop loses the transcript for that stretch (with a clear message), the recorder can go. Until then the recorder stays.
 
+## Live coaching step 6: real services in the main app (built; UNTESTED LIVE)
+
+With fixture mode off, the Live coaching page now uses the real services: microphone, recorder, Scribe Realtime, Gemini comments and ElevenLabs text to speech. **None of it has been run against the real services.** I made no ElevenLabs or Gemini call. Fixture mode works as in step 5.
+
+### How it works
+
+1. **Start presenting** (a click) asks the backend for a Scribe Realtime token with `max_session_duration_seconds = COACHING_SESSION_CAP_SECONDS` (600). It then opens the microphone once and connects Scribe Realtime in manual audio mode, with VAD commits and no word timestamps. It waits for `session_started`, then starts the MediaRecorder on the same stream. The page also stops the session 2 s before the cap.
+2. **Live words.** Each partial transcript adds only the words beyond the most seen in its segment, and a commit adds any words no partial showed. They go to the guardrail tracker at their arrival time on the audio clock (`SLIDE_ASSIGNMENT_METHOD = 'arrival'`, no forced commits).
+3. **Echo.** Words that arrive while the coach is speaking, or within `ECHO_TAIL_MS` (800 ms) after, are counted as "ignored" and not given to any slide. The presenter's own words in that window are lost too, which is the cost of this guard.
+4. **Coaching.** When the guardrails say to coach, the page calls `POST /api/coach/feedback`. If the comment has text, it shows at once and `POST /api/coach/speak` plays it as MP3 in an `<audio>` element. **The cooldown now starts when the audio ends.** No new automatic comment starts while one is playing. Coach me on this slide works with real speech, with the same rules as before.
+5. **End Presentation.** It stops the coach audio, calls `commit()` and waits up to 3 s for the last segment, then stops the recorder, closes the connection and the audio graph, and stops every microphone track. It then sends the recording to `/api/transcribe`, as Silent mode does. **The batch transcript is the transcript for the Q&A and the report, and its word count and duration give the pace.** The live words are used only for the coach and the per-slide table. The coaching log goes to `/api/evaluate` as in step 5.
+6. **Errors.** Each has its own text on the page, none is silent, and the recording is never dropped:
+   - microphone denied, missing or busy; audio rate not supported;
+   - token failure; session did not start;
+   - live connection dropped mid-presentation (the coach stops, recording continues, End Presentation still works);
+   - text-to-speech failure (text shown, coaching continues);
+   - Gemini failure on a comment (that comment is skipped with a notice);
+   - recorder error;
+   - cap reached (everything stops safely, the recording is kept, a Transcribe button);
+   - transcription failure (Retry, recording kept);
+   - empty recording.
+7. **Fixture mode is fixed when the page opens.** Switching it mid-presentation shows a note and does not swap the view, so a live recording cannot be dropped by the toggle.
+
+### Shared code
+
+- Moved from `/coach-lab` to `frontend/src/coaching/live/`: `liveCapture.ts` and `pcm-worklet.js`.
+- New shared modules: `scribeLive.ts` (token request, `connectScribe`, error-event wiring, `commitAndWait`, `releaseLive`) and `streamRecorder.ts`.
+- `/coach-lab` now uses these modules. Its measurement code is unchanged.
+- New: `partialWords.ts` (pure, tested), `speechPlayer.ts`, `liveCoachingController.ts` (the real-mode logic, no React, no copy) and `useLiveCoaching.ts` (the hook).
+- Page components: `CoachingPresentationPage.tsx` (picks the view), `LiveCoachingView.tsx`, `CoachingPanel.tsx`, `CoachingEndedView.tsx`. All text and Tailwind classes are in these component files. The logic modules return phases and codes, and the components turn them into words. The one exception is `liveCapture.ts`, which keeps its old error messages for `/coach-lab`; Live coaching ignores them and uses the codes.
+- `CoachingSession` gained real playback: a comment's voice outcome is `'speaking'`, then `'spoken'`, `'stopped'` or `'voice failed'`. It also has `speaking` and `lastSpeechEndMs`, and the feedback turn ends when the audio ends. The fixture stub still answers `'would speak'` at once.
+
+### SDK and API checks
+
+- **Scribe calls.** Only calls already in the installed `@elevenlabs/client` 1.38.0 types: `Scribe.connect` with `token`, `modelId`, `includeTimestamps`, `audioFormat`, `sampleRate`, `commitStrategy`, `vadSilenceThresholdSecs` (`scribe/scribe.d.ts`), and `connection.on`, `send({ audioBase64 })`, `commit()`, `close()` (`scribe/connection.d.ts`).
+- **Events used.** `SESSION_STARTED`, `PARTIAL_TRANSCRIPT` (`text`), `COMMITTED_TRANSCRIPT` (`text`), `CLOSE` (a `CloseEvent`), and the error events from the `RealtimeEvents` enum.
+- **Backend routes.** `/api/coach/feedback`, `/api/coach/speak` and `/api/coach/scribe-token` are unchanged.
+- **Browser APIs.** `<audio>` playback and `URL.createObjectURL` are standard. Playback starts after the Start presenting click, which Chrome's autoplay rule needs. That was not tested in Chrome with a real comment.
+
+### Live coaching hook interface (for the UI redesign)
+
+`useLiveCoaching(setup, title, onResult)` in `frontend/src/coaching/useLiveCoaching.ts` returns `{ live, coach, actions }`. A redesigned page needs nothing else. The fixture simulation keeps `useCoachingSession` from step 4.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `live.phase` | `'idle' \| 'starting' \| 'presenting' \| 'stopping' \| 'capped' \| 'transcribing' \| 'transcribe-error' \| 'empty' \| 'ready' \| 'failed'` | Where the page is. `ready` means the batch transcript is in and `onResult` was called. |
+| `live.liveStatus` | `'off' \| 'connecting' \| 'listening' \| 'down'` | The live transcript for the coach. `down`: it stopped mid-presentation, recording continues. |
+| `live.elapsedMs`, `live.capMs` | `number` | Recording timer and the session cap. |
+| `live.startError` | `{ code: StartErrorCode, detail } \| null` | Why Start failed: `mic_denied`, `mic_missing`, `mic_failed`, `audio_rate`, `audio_failed`, `token_failed`, `session_failed`, `recorder_failed`. |
+| `live.notices` | `{ id, code: NoticeCode, detail }[]` | Problems that did not stop the presentation: `live_dropped`, `tts_failed`, `cap_reached`, `recorder_failed`. |
+| `live.transcribeError` | `{ code, message } \| null` | From `/api/transcribe`. |
+| `live.liveWords`, `live.echoWords` | `number` | Live words counted for slides, and words ignored as possible echo. |
+| `live.recording`, `live.tracksReleased` | metadata, `boolean \| null` | The kept recording (never the audio itself) and whether every microphone track ended. |
+| `live.presentation`, `live.coaching` | results | Set at `ready`. The same objects `onResult` receives. |
+| `coach.option`, `coach.preparing`, `coach.speaking` | | The coaching option, a comment being fetched, a comment being spoken. |
+| `coach.comments`, `coach.decisions` | `CoachingLogEntry[]`, `DecisionEntry[]` | Newest first. A comment's `voice` is `'speaking'`, `'spoken'`, `'stopped'`, `'voice failed'` or `'silent'`. An `error` means the comment was skipped. |
+| `actions.start(slide)` | | **Uses credits.** Call only from a click. `slide` is the slide showing, from 1. |
+| `actions.end()` | | End Presentation, then transcribe. |
+| `actions.slideChanged(slide)`, `actions.coachMe()`, `actions.setOption(option)` | | While presenting. |
+| `actions.retryTranscribe()` | | After `transcribe-error`, or to transcribe after `capped`. |
+| `actions.startOver()` | | After `empty`, `failed`, `transcribe-error` or `capped`. Drops the recording. |
+
+### Tested offline only
+
+- Frontend: `tsc -b`, lint (0 errors, the old `Lab.tsx` warning), 96 unit tests, build. Backend unchanged: typecheck, 50 tests, build.
+- New unit tests:
+  - partial words: new words only, revisions, a commit adding unseen words, empty text, reset;
+  - the echo window, including its boundary;
+  - real playback in `CoachingSession`: text first, then `speaking`, then `spoken`; the cooldown counts from the audio's end, including 1 ms inside it; a failed voice keeps the text; no new comment while speaking; End Presentation while speaking marks the comment `stopped`.
+- A scripted Edge run, 19 of 19 checks. The backend was started from an empty folder on port 5399 and the frontend on 5398, so no `.env` could load. Chrome used its fake microphone, and `api.elevenlabs.io` was mapped to a closed local port, so the browser's one WebSocket attempt to ElevenLabs never left the machine. Your ports were not touched, and only the processes the script started were stopped. Checks:
+  - the fixture run is unchanged through to the report;
+  - opening the real page calls no credit route, and shows the credits note and the headphones warning;
+  - Start with no key shows the token error, offers Start again and opens no socket;
+  - Start with a fake token opens the fake microphone, then shows "The live transcript did not start" when the socket fails; the socket URL carried the token and `model_id=scribe_v3_live` and no API key;
+  - switching fixture mode on the page keeps the view;
+  - `/coach-lab` still starts through the shared token route;
+  - Silent mode reaches the report;
+  - no HTTP request left the machine, and there were no page errors.
+
+### Untested live
+
+All of the real path is untested: a real Scribe Realtime session in this page, the one-stream recorder and live transcript together here (the step 3 run exercised it on `/coach-lab` only), arrival-time assignment on real speech, Gemini coaching comments, text-to-speech playback and its latency, autoplay in Chrome, echo with and without headphones, the dropped-connection path, the cap path, and the whole run through to a real report.
+
+### Run it live (Windows, desktop Chrome, wired headphones, about 3 minutes)
+
+1. Make sure `backend/.env` has `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID`, `ELEVENLABS_COACH_VOICE_ID` and `GEMINI_API_KEY`. Start the backend and frontend (`npm run dev` in each), and open `http://localhost:5173`. Fixture mode must be off.
+2. Upload a PDF with at least 3 slides, choose an audience, choose **Live coaching** and click **Start Presentation**.
+3. Plug in wired headphones and set them as the Windows output. Tick **I am wearing headphones** and click **Start presenting**. Allow the microphone. The red bar must show "Presenting" and a running timer.
+4. **Slide 1, normal pace, about 40 s.** Speak naturally about the slide. Click **Next**.
+5. **Slide 2, fast, about 30 s.** Talk as fast as you can without pausing. Click **Next**. Within a few seconds a comment about slide 2 should appear as text and play in your headphones. Stay quiet while it plays.
+6. **Slide 3, slow, about 40 s.** Speak slowly with long pauses. After about 30 s, click **Coach me on this slide** once and stay quiet while it plays.
+7. Say one last sentence and click **End Presentation**. Wait for "Transcribing your recording…", then the "Presentation ended" screen.
+8. Click **Continue to Q&A** and do a short Q&A as usual (answer one or two questions, then end it). Click **Generate report** and wait for the report.
+9. Copy back:
+   - the text of the "Presentation ended" screen (from "Presentation ended" to the slide table);
+   - every coaching comment, with its header line (slide, reason, time, Gemini, spoken or text only);
+   - any yellow or red notice, with its Details line;
+   - the "Live words counted… Words ignored…" line, read just before you click End Presentation;
+   - the report's **Live coaching** section and the overall score;
+   - and say: did each comment play in your headphones, about how long after the slide change, and did anything look wrong?
+## Live coaching step 5: End Presentation, Q&A and report, fixture first (built; live recording NOT WIRED)
+
+Nothing in this step used credits. I made no ElevenLabs or Gemini call, used no microphone and no text to speech. In fixture mode, a Live coaching run now goes Setup, then slides with coaching, then End Presentation, then transcript, Q&A and report, and the coaching log feeds the report.
+
+### What was built
+
+| Piece | Where |
+|---|---|
+| **End Presentation** on the Live coaching page. In fixture mode it ends the session, builds the presentation transcript and continues to the existing Q&A page and report, like Silent mode. A comment still on its way is dropped, and the page says so. | `CoachingPresentationPage.tsx`, `CoachingSession.end()` |
+| The transcript. The simulation now "speaks" the fixture transcript's words in order (`FIXTURE_TRANSCRIPT_WORDS`), so the transcript is those words over the simulated duration, and pace is words divided by that duration. With no simulated words, the fixture transcript and its 62 s are used. The ended view says which source it used. | `coachingResult.ts`, `useCoachingSession.ts`, `fixtures.ts` |
+| **Outside fixture mode**, End Presentation shows "Live coaching recording is not wired yet", stays on the page and calls nothing. | `CoachingPresentationPage.tsx` |
+| The coaching log and the per-slide stats (words, time on slide, pace) stay in `App` React state, and a Live coaching session sends them to `/api/evaluate` as the optional `liveCoaching` field. Silent mode does not send the field. | `App.tsx`, `coachingResult.ts`, `report/api.ts` |
+| Backend: `liveCoaching` is validated (`invalid_live_coaching` 400, `live_coaching_too_long` 413). When it is sent, Gemini gets a schema with a required `liveCoaching` section, the system instruction gets rule 11, and the log goes in a marked data section, `LIVE COACHING LOG`, as data. Evidence quotes may come from either transcript or a coaching comment. The section is validated like the rest (schema, quote check, the body-language and tone check). If it is missing, the one malformed-output retry applies, and then no report is shown. When the field is not sent, the schema, prompt and report are exactly as before, and a stray section from the model is dropped. | `backend/src/liveCoachingReport.ts`, `report.ts`, `routes/evaluate.ts` |
+| The section: `summary`, `flagged` (up to 5), `paceAfterFeedback` and `clarityAfterFeedback` (each `improved`, `no_change`, `worse` or `not_enough_data`, with a note), and `evidence` (0 to 3 quotes). It has no score and does not change `overallScore`. | same |
+| Fixture report for Live coaching: `fixtures/report-output-coaching.json`. Its presentation quotes use only the first ten fixture words, which every simulated transcript starts with. | `fixtures/` |
+| Report page: the labelled **Live coaching** section, shown only when present. | `report/ReportPage.tsx` |
+| Report progress: "Generating report… N s", or "Retrying the report (attempt N)" after an error. After 15 s it explains that the backend may be waiting for a busy Gemini. Once the report arrives, a note says how many times Gemini was busy (`meta.busyRetries`). | `report/ReportPage.tsx`, `routes/evaluate.ts`, `gemini.ts` (an `onRetry` callback) |
+
+### What the backend can and cannot tell the page about "Gemini is busy, retrying"
+
+- **Can, after the fact.** `/api/evaluate` answers in one JSON response. It now counts the waits-and-retries and returns `meta.busyRetries`, which the report page shows once the report is in. The page also knows its own retries (attempt 2, 3 after an error), and shows them.
+- **Cannot, during the wait.** No message reaches the page before the single response, so the page cannot truthfully say "Gemini is busy, retrying" while it happens. It shows the elapsed time and, after 15 s, a general note that does not claim a retry is happening.
+- **Smallest option to make it live** (not built, needs your approval): keep the same route, `POST /api/evaluate`. When the request sends `Accept: application/x-ndjson`, the backend writes one JSON line per event, `{"type":"retrying","attempt":1,"waitMs":2000}`, then a final `{"type":"result",...}` or `{"type":"error",...}`. Other clients get the JSON response as now. The backend stays stateless. It needs no new route, no polling and no stored state. The frontend reads the response body as a stream (standard `fetch`). About 40 lines on each side, plus tests.
+
+### Tested offline only
+
+- Frontend: `tsc -b`, lint (0 errors, the old `Lab.tsx` warning), 82 unit tests, build. Backend: typecheck, 50 unit tests, build.
+- New backend tests (20): parsing the log (valid, empty, each bad field, size limits, through the body parser); without a log the old schema, no rule, no section, and a stray section dropped; with a log the new schema, the rule, the data section, marker injection blocked; the coaching fixture validates against the full transcript and against just the first ten words; no change to `overallScore`; a missing section is retried once and then refused; quotes from the log accepted and invented quotes rejected; a log quote does not help a Silent report; tone, a bad change value and too many quotes rejected; `flagged` cut to five.
+- New frontend tests: the transcript from simulated words, its duration, pace and word times; the fallback to the fixture transcript; the `liveCoaching` payload, with empty text for silent or failed comments; `end()` returning comments oldest first, per-slide stats and every word, dropping a comment still on its way, and ignoring later input.
+- A scripted Edge run, 21 of 21 checks. The backend was started from an empty folder on port 5299 and the frontend on 5298, so no `.env` could load. Your ports were not touched, and only the processes the script started were stopped. Checks:
+  - a Live coaching run with a pace comment and a Coach me comment, through End Presentation, Q&A and report, with the labelled section;
+  - the request carries the two comments and per-slide words and pace, and the transcript is the 120 simulated words;
+  - a run with no words uses the fixture transcript and says so;
+  - fixture off: End Presentation shows the not-wired message and calls nothing;
+  - Silent mode reaches the report with no `liveCoaching` in the request and no section;
+  - a bad log gets 400, no key gets 503;
+  - `meta.busyRetries` is 0;
+  - no request left the machine and there were no page errors.
+- The progress panel was only seen briefly, because fixture reports return in well under a second. The 15 s note and the busy note were not seen in the browser. They depend on timing and a real retry.
+
+### Untested live, or not wired
+
+- **Live coaching recording is not wired.** Outside fixture mode there is no microphone, no live transcript and no recording, so a real Live coaching session cannot reach the Q&A or the report.
+- **Gemini's liveCoaching section** has never been generated. Unknown: whether Gemini fills it sensibly, judges pace and clarity change from per-slide data honestly, uses `not_enough_data` when it should, and whether the added section makes `report_malformed` more frequent.
+- **`busyRetries` with a real 503** is tested only with a fake model.
+- **Arrival-time assignment and the coaching comments on real speech**, as in step 4.
+## Live coaching step 4: coaching comments, fixture first (built; live path UNTESTED)
+
+Nothing in this step used credits. I made no ElevenLabs or Gemini call, used no microphone and no text to speech. Fixture mode exercises the whole flow.
+
+### What was built
+
+| Piece | Where |
+|---|---|
+| `POST /api/coach/feedback`. Input: persona, background, `slide { page, text }`, `spokenText`, `dwellSecs`, `words`, `wordsPerMinute`, `reason` (`pace_fast`, `pace_slow`, `slide_complete`, `manual`), `maxFeedbackWords` (clamped to 80). Output: `{ speak, comment, meta }`. Gemini structured output with a schema, validated on the backend, one retry if malformed, then `coach_malformed` with no comment. Errors: `gemini_not_configured` (503), the usual `gemini_*` codes, 400s for bad input (`invalid_persona`, `invalid_reason`, `invalid_slide`, `invalid_dwell`, `invalid_words`, `invalid_max_words`, `empty_speech`) and 413s for oversized text. | `backend/src/coachFeedback.ts`, `backend/src/routes/coach.ts` |
+| The prompt puts the slide text, the speech and the background in marked data sections, and removes lines that imitate a marker. Rules: spoken style, one point, specific to this slide, at most N words, only pace, jargon or clarity; no tone, confidence, emotion, body language, eye contact, filler words; no judging facts; `speak: false` when there is nothing real to say. | `coachFeedback.ts` |
+| Gemini call moved to one shared module, used by `/api/evaluate` and the coach. Retry for `gemini_unavailable` (5xx): up to 3 times after 2 s, 5 s, 10 s. Not for 429 or other errors. | `backend/src/gemini.ts` |
+| Backend unit tests with a fake model: 30 tests. `npm test` in `/backend` (Node test runner through `tsx`, already installed). Test files are left out of the build by `tsconfig.build.json`. | `backend/src/gemini.test.ts`, `backend/src/coachFeedback.test.ts` |
+| `CoachingSession`: the guardrail tracker, word events with arrival-time slide assignment, the decision log, the coaching log, a feedback provider, and a voice stub that returns "would speak". | `frontend/src/coaching/coachingSession.ts` (14 tests in `coachingSession.test.ts`) |
+| Providers: fixture (fixed replies from `fixtures/coach-feedback.json`, no backend call) and backend (`/api/coach/feedback`). | `frontend/src/coaching/feedbackProviders.ts` |
+| Live coaching page: coaching option and **Coach me on this slide** outside the simulation panel, a status line, and the coaching comments as text with slide number, reason, time, source and "would speak". The simulation panel (fixture mode only) now feeds the same session. | `CoachingPresentationPage.tsx`, `SimulationPanel.tsx`, `useCoachingSession.ts` |
+| `SLIDE_ASSIGNMENT_METHOD = 'arrival'` and `FIXTURE_REPLY_DELAY_MS` | `coachingConfig.ts` |
+
+The guardrail values, Silent mode and the Q&A are unchanged. The coaching log is not yet sent to `/api/evaluate` (step 5).
+
+### Tested offline only
+
+- Frontend: `tsc -b`, lint (0 errors, the old `Lab.tsx` warning), 74 unit tests, build. Backend: typecheck, 30 unit tests, build.
+- The retry wrapper against a fake model: success first time; 503 then success (waits 2 s, 5 s); four 503s give `gemini_unavailable` after waits of 2, 5 and 10 s; 429, 401, 403, 404, 400 and network errors are not retried; a 503 followed by a 429 stops at the 429; a 503 then malformed output then a valid answer gives one wait and one malformed retry.
+- Coaching comment validation: the word limit (exact and one over), empty comment, delivery tags removed, forbidden topics rejected, look-alike words allowed, bad JSON and wrong shapes rejected, malformed twice gives no comment, `speak: false` passes with no retry, and injected text stays inside its data section.
+- A scripted Edge run (19 of 19 checks). The backend was started from an empty folder on port 5199 and the frontend on 5198, so no `.env` could load and your ports were untouched. Only the processes the script started were stopped. Checks:
+  - the route returns `gemini_not_configured` with no key, and 400 for a bad reason and for empty speech;
+  - the option and the button are outside the simulation panel;
+  - fast slide, then a fixture comment for slide 1 marked "would speak", and no audio element;
+  - cooldown blocks slide 2;
+  - Coach me with 10 words says too few words;
+  - Coach me with 40 words gives a manual comment, and again on the same slide;
+  - every slide gives a "slide finished" comment;
+  - no `/api/coach` request in fixture mode;
+  - fixture off hides the panel, and Coach me calls nothing;
+  - Silent mode reaches the report;
+  - no request left the machine and there were no page errors.
+
+### Untested live
+
+- **Gemini quality of coaching comments**: never called. Whether the comments are specific, short, within the rules, and whether `speak: false` is used sensibly, is unknown. Also unknown: how often the forbidden-topic check rejects real answers, and the real latency.
+- **The retry against real Gemini 503s**: only tested with a fake.
+- **Arrival-time slide assignment** on real speech: only tested with simulated word events. With live text arriving 1 to 3 s late (step 3 numbers), words spoken just before a click will be counted for the next slide.
+- **Speech**: nothing is spoken. The voice is a stub.
+- **The live Coach me path**: outside fixture mode there is no speech source, so `/api/coach/feedback` is never called from the page. The route was only checked for its error answers without a key.
+## Live coaching step 3b: can words be assigned to slides in real time? (built, not yet run live)
+
+Question: during a live session, can the app tell reliably and quickly which slide each spoken word belongs to? The first live run showed that partial transcripts carry no word times, and that the committed words with times arrived 11 s after speaking (typical) and 35 s (worst). Nothing in this step runs on page load, in tests or in fixture mode, and the live test is capped at 120 s (`SPIKE_MAX_LIVE_SECONDS`, was 180).
+
+### What the docs and the installed SDK say about commit()
+
+| Question | Status | Evidence |
+|---|---|---|
+| Does `commit()` keep the session open? | **Verified from docs** (not yet seen live) | Docs: "Committing a segment will clear the processed accumulated transcript and start a new segment without losing context" (Transcripts and commit strategies). Installed `connection.d.ts`: commit "clears the buffer and triggers a COMMITTED_TRANSCRIPT event. Context from previous segments is kept". Closing is a separate call, `close()`. A session can have several committed transcripts. |
+| Does it return committed text with word timestamps? | **Partly verified** | The committed text is the `committed_transcript` event. Word times come in a separate `committed_transcript_with_timestamps` event, sent only when `include_timestamps` is on (the page sets it). The docs do not say whether the two events arrive together or whether the timestamps come later. The installed event list calls the older `final_transcript_with_timestamps` event a "delayed" transcript. The page measures the gap between the two (positive means timestamps later). |
+| Does `commit()` work while VAD commit is on? | **Not verified** | The installed types say commit is "only needed when using CommitStrategy.MANUAL" and that with VAD "commits are handled automatically". Neither the docs nor the types say that calling it under VAD is allowed or refused. The audio-chunk field `commit: true` is documented the same way. This run tests it. |
+| Rate limits | **Not verified: no number is documented** | Docs warn: "Committing manually several times in a short sequence can degrade model performance." There is a `commit_throttled` error event (installed `RealtimeEvents.COMMIT_THROTTLED`, API reference `ScribeThrottledError`) with no stated threshold. Docs recommend committing "every 20-30 seconds". A commit sent at every slide change is much more frequent when the presenter flips quickly, so the page counts throttled errors and treats them as non-fatal. |
+
+Two documented facts that fit the earlier numbers (consistent with them, not proof): "Even if you do not commit manually, the model automatically commits after approximately 36 seconds of accumulated audio" matches the 35 s worst case when the presenter spoke without a 1 s silence. "Transcript processing starts after the first 2 seconds of audio are sent" adds to the first lag. With VAD, a segment is committed only after `vad_silence_threshold_secs` of silence (we use 1 s; the API range is 0.192 to 3.0, the SDK 0.3 to 3.0), so a presenter who talks across a slide change gets no commit until the 36 s automatic one. That is the case the new toggle tests.
+
+### What was built
+
+- **Toggle "Commit on every slide change"** (off by default, fixed for the run). When on, clicking Next or Previous calls `connection.commit()` at that moment. Each forced commit is logged with when the committed text and the committed words with timestamps came back.
+- **Three methods, side by side**, per slide, each as "final count / known when the slide was left / how long after leaving the count last changed":
+  1. **Word timestamps.** Each committed word goes to the slide showing at the word's own start time. It needs timestamps and is known only when its segment is committed.
+  2. **Segment at slide change** (no timestamps). The first committed text after a forced commit is taken as that commit's answer and given to the slide that was left. Committed texts with no forced commit waiting go to the slide showing when they arrived. This relies on the answers coming back in order, and it cannot tell a forced commit's answer from a VAD commit that happened at the same moment, so it can drift. Method 1 is the reference to compare it with. With the toggle off, method 2 only has the fallback rule.
+  3. **Arrival time of partials** (no timestamps). A partial holds the whole segment so far, so only words beyond the most seen in that segment are new. They go to the slide showing when the partial arrived (the app's audio clock). It cannot be corrected for partials that arrive late.
+- **Measurements** for each method: the count known at the moment of the change, the final count, and the typical and worst time for the count to settle after the change. Also: click to committed text, click to committed words with timestamps, the text-to-timestamps gap, commits sent, throttled and other errors.
+- **Code:** `lab/slideAssignment.ts` (pure, with unit tests), changes in `lab/liveSpike.ts` and `lab/CoachLab.tsx`. The guardrails, the PRD and the design section are unchanged.
+
+### Results (to be filled in from the live run)
+
+| Run | Toggle | Speech | Method | Slide counts (final / at change / settles) | Settle after change, typical / worst | Click to timestamps, typical / worst | Throttled / errors |
+|---|---|---|---|---|---|---|---|
+| A | on | continuous, then 1.5 s pauses | 1 timestamps | pending | pending | pending | pending |
+| A | on | same | 2 segment | pending | pending | n/a | pending |
+| A | on | same | 3 arrival | pending | pending | n/a | pending |
+| B | off | same | 1 timestamps | pending | pending | n/a (no forced commit) | pending |
+| B | off | same | 3 arrival | pending | pending | n/a | pending |
+
+### How to run it
+
+1. In `backend/.env` the key and `ELEVENLABS_COACH_VOICE_ID` should already be set from the last run. Restart the backend and frontend (`npm run dev` in each). Open `http://localhost:5173/coach-lab` with fixture mode off.
+2. Choose a PDF with **at least 7 pages**. Check that the page says "live transcription 120 s".
+3. Plug in the wired headphones and set them as the Windows input and output as before. Echo cancellation ticked. You do not need to click Speak test line or the batch button in this test.
+4. **Run A.** Tick **Commit on every slide change**. Click **Start live transcription**. When the state is `live`, speak this ten-word phrase three times on every slide (30 words per slide): "alpha bravo charlie delta echo foxtrot golf hotel india juliet". Speak at a steady pace, about 12 seconds per slide.
+   - Slides 1, 2, 3 (continuous): on the last word of the third repeat click **Next**, and carry on speaking at once with no pause.
+   - Slide 4 onward (with pauses): on the last word of the third repeat click **Next**, then stay silent for 1.5 seconds, then start the phrase again.
+   - After the third repeat on slide 7, click **Stop** within a second of the last word. Total time is about 100 seconds. If the page stops itself at 120 s, that is fine.
+5. Wait until the state is `stopped` (the page waits up to 3 s for the last segment). Copy the **Results summary** block and paste it to me. Add a line saying whether anything went wrong (a slip in the phrase, a late click).
+6. **Run B.** Untick **Commit on every slide change** and repeat step 4 from the start with the same PDF. Copy the summary again.
+7. Tell me also: did the text on screen move in phrases or word by word, and in run A did the live transcript show anything odd at the moment of a click (repeated or lost words)?
+
+The truth to compare against is 30 words per slide. Method 1 is the only one whose counts can be checked against the word times; methods 2 and 3 are judged against 30 and against method 1.
+
+## Live coaching step 3: live spike (built, not yet run live)
+
+The spike page is `http://localhost:5173/coach-lab`. It is a test bench and not part of the product. **Nothing on it runs on page load, in tests, in builds or in fixture mode.** Loading the page makes one backend call, `GET /api/coach/status`, which reports booleans and model ids and calls nobody. In fixture mode every credit button is disabled.
+
+### What was built
+
+| Piece | Where |
+|---|---|
+| Change from the owner: "Coach me on this slide" is allowed again on a covered slide (still needs the minimum words). Unit tests updated. | `coachingGuardrails.ts`, `coachingGuardrails.test.ts` |
+| `POST /api/coach/scribe-token`: creates a single-use Scribe Realtime token with `max_session_duration_seconds` set. The key stays in `backend/.env`. Validates the cap (10 to 1200 s). Maps ElevenLabs errors to readable codes with the upstream HTTP status in `detail`. | `backend/src/routes/coach.ts` |
+| `POST /api/coach/speak`: one line of text (at most `maxFeedbackWords`, hard cap 80) to MP3 with `ELEVENLABS_COACH_VOICE_ID`. Strips bracketed tags. Not stored or logged. | same file |
+| `GET /api/coach/status`: booleans and model ids only. | same file |
+| `ELEVENLABS_COACH_VOICE_ID` | `backend/.env.example`, this README |
+| One microphone stream with two consumers: `getUserMedia` once, then a `MediaRecorder` and an AudioWorklet that turns the same stream into 16 kHz PCM for `connection.send`. | `lab/liveCapture.ts`, `lab/pcm-worklet.js`, `lab/liveSpike.ts` |
+| Live session, measurements, stop handling, echo flags, slide times. | `lab/liveSpike.ts` |
+| Page: buttons Start live transcription, Stop, Transcribe the recording (batch), Speak test line, Check plan; live transcript; measurements; batch comparison; per-slide pace; copyable results summary. | `lab/CoachLab.tsx` |
+| Pure helpers with unit tests: word alignment and error rate, delay statistics, per-slide pace with both definitions. | `lab/transcriptDiff.ts`, `lab/delayStats.ts`, `lab/paceCompare.ts`, `lab/lab.test.ts` |
+| Spike constants (2 minute limit since step 3b, 1 s VAD silence, 100 ms chunks, test line) | `coachingConfig.ts`, "Live spike" block |
+
+Hard stops: live transcription ends after `min(COACHING_SESSION_CAP_SECONDS, SPIKE_MAX_LIVE_SECONDS)` = 120 s (180 s until step 3b), by the page's own timer one second early, and by ElevenLabs through the token's `max_session_duration_seconds`. The cap ends only the live transcription and the spike's recording, because the lab is not the product.
+
+### Spike goals: what the docs and the installed SDK say (checked now, nothing run live)
+
+| # | Goal | Status | Evidence |
+|---|---|---|---|
+| 1 | Plan check | **Not verified.** | I found no documentation that restricts Scribe Realtime or text to speech by plan. The API reference for the token and realtime endpoints lists no plan requirement. A third-party source gives the Free plan 10,000 credits a month (not checked on the official pricing page). One documented limit applies: **"Voice Library voices are not available via the API to free tier users"** (ElevenLabs docs, Voice Library page and Text to Speech overview). So on the Free plan `ELEVENLABS_COACH_VOICE_ID` must be a default voice or one you created. The page's "Check plan" button reads `GET /v1/user/subscription` (no credits). Only a real response settles it. Every failure on the page shows the status and the ElevenLabs message verbatim, and the spike stops. It does not retry or work around. |
+| 2 | Model id and token | **Verified from docs and types.** Not run live. | The realtime API enum is `scribe_v2_realtime` (default) and `scribe_v3_live` (API reference, "Realtime"; models page). The models page calls `scribe_v3_live` the current model, successor to `scribe_v2_realtime`. The installed `@elevenlabs/client` 1.38.0 types name `scribe_v3_live` in a field remark ("Only supported by scribe_v3_live") and use `scribe_v2_realtime` in a docstring example. **Chosen: `scribe_v3_live`**, because the current docs and the installed types both name it. It is set in one place, `SCRIBE_REALTIME_MODEL_ID` in `backend/src/config.ts`. Token: `POST /v1/single-use-token/realtime_scribe` with query `max_session_duration_seconds` ("Closes the realtime transcription session opened with this token after this many seconds. Only for realtime_scribe tokens.", OpenAPI `singleUse_create`). The token expires after 15 minutes if unused and is consumed on use. |
+| 3 | One microphone, two consumers | **Partly verified.** | Verified in the installed types: Scribe Realtime's microphone mode (`MicrophoneOptions`) opens its own microphone with `getUserMedia` (`scribeMicrophone.d.ts`) and has no option to take an existing stream. So sharing one stream needs the manual audio mode: `Scribe.connect({ audioFormat, sampleRate, ... })` plus `connection.send({ audioBase64 })`, both documented (client-side streaming guide, `connection.d.ts`). Smallest design that uses only documented calls: one `getUserMedia`, a `MediaRecorder` on that stream, and one AudioWorklet (about 35 lines, `pcm-worklet.js`) that posts 100 ms blocks of 16-bit PCM, because Scribe Realtime accepts only PCM and u-law, not WebM/Opus (docs, supported audio formats). `new AudioContext({ sampleRate: 16000 })` is a standard Web Audio option, and the code checks that the browser honoured it and stops if not. Whether two consumers of one stream run without silent failures is **not verified**. Only a live run shows it. |
+| 4 | Realtime against batch | **Not verified.** Tool built. | The page records the same speech and sends it to the existing `/api/transcribe`. It shows both transcripts side by side with word counts and an alignment (matching, changed, missed by live, added by live, difference rate). The final-segment handling is tested on Stop: it records the text pending at that moment, calls `commit()` and waits up to 3 s. The docs say `commit()` is "only needed" with manual commit, so its effect with VAD commit is exactly what this tests. Assigning word times to slides: the audio clock counts captured samples from the first chunk sent, slide clicks are stamped on that clock, and each word is attributed to the slide visit that contains its `start` time. **Word times are assumed to count from the first audio sent for the whole session.** The docs do not say whether they restart at each committed segment. The page checks this and reports "Times keep increasing across segments". |
+| 5 | Delay | **Not verified.** Measured on the page. | Three measurements on the audio clock: start of speaking to the first partial text; the newest word of a partial against that word's end time; the end of each word to its committed text. Each is reported as typical (median), 90th percentile and worst. Clock error is up to one 100 ms chunk. ElevenLabs states a median of about 150 ms to a committed transcript for Scribe v2 Realtime (models page). Scribe v3 Live is not given a figure there. |
+| 6 | Text to speech | **Endpoint, model and format verified from docs. Latency and echo not verified.** | Endpoint `POST /v1/text-to-speech/{voice_id}` with body `{ text, model_id }` and query `output_format` (OpenAPI `textToSpeech_convert`). Model `eleven_flash_v2_5`, described as the ultra-fast real-time model, about 100 ms median excluding network and application latency (models page). Output `mp3_44100_128`, the documented default. 192 kbps MP3 needs the Creator plan, so it is avoided. The page reports click to first audible sound (the audio element's `playing` event), request to response, ElevenLabs time, bytes and audio length. Echo: words committed while the coach audio plays are listed and counted, and partial updates during playback are counted. |
+| 7 | Pace on real speech | **Built, not run.** | A table per slide with the guardrail tracker's pace (words divided by time on the slide, the current definition) next to the pace from the first word to the last word. Both use the same words and slide times. The definition is unchanged. |
+
+### Does anything verified contradict the README design?
+
+- **Voice choice.** The design says to use the same voice as the Q&A agent. On the Free plan the API cannot use Voice Library voices, so the coach voice may have to differ from the agent's voice if the agent uses a library voice. This does not change the architecture. It changes decision 3 in "Live coaching decisions needed".
+- **Everything else is consistent.** Manual-audio mode with a worklet is the approach the design named. I did not edit the design section.
+
+### Unintended live call during testing (disclosed)
+
+While testing the new backend routes I intended to start the backend with empty API keys. On Windows, setting a variable to an empty string removes it, so the backend loaded the real keys from `backend/.env`. One request I sent to `POST /api/coach/scribe-token` therefore reached ElevenLabs and **created one real single-use Scribe Realtime token** (cap 180 s). Nothing opened a session with it, no audio was sent, and tokens expire unused after 15 minutes. Token creation is not documented as consuming credits. It does show one thing: the account was able to create a realtime token. It does not show that a live session works. I stopped the servers, relaunched the backend from an empty folder so no `.env` could load, confirmed `/api/health` showed no keys, and ran every later test that way. No other live call was made.
+
+### How to run the live test (Windows, desktop Chrome, wired headphones)
+
+Budget: about 3 minutes of live transcription, one batch transcription of the recording, and 2 to 4 short text-to-speech lines (about 80 characters each). Stop and report back if anything shows STOPPED.
+
+1. Put `ELEVENLABS_COACH_VOICE_ID=<id>` in `backend/.env`. On the Free plan use a default voice or one you created, not a Voice Library voice. Restart the backend (`npm run dev` in `/backend`) and start the frontend (`npm run dev` in `/frontend`).
+2. Open `http://localhost:5173/coach-lab` in Chrome. Make sure the fixture checkbox at the top is off. In "Configuration", check that the key and the voice id show `true`, the model is `scribe_v3_live` and the text-to-speech model is `eleven_flash_v2_5`.
+3. Click **Check plan** and note the tier and credits left. Write them down.
+4. Choose a PDF with at least 3 slides in the Slides box.
+5. Plug in the wired headphones, set them as the Windows output, and choose the microphone you will use as the input. In the amber box choose **Wired headphones** and leave **Browser echo cancellation** ticked.
+6. Click **Start live transcription** and allow the microphone. The state must change to `live` and a timer must run. If it shows **STOPPED**, do not retry. Select the Results summary block, copy it, and send it to me.
+7. Speak for about 2.5 minutes across the slides, keeping a normal volume:
+   - Slide 1 (about 50 s): normal pace. Include a few terms such as "ESP32", "MQTT" and "twenty-five percent".
+   - Click **Next**. Slide 2 (about 50 s): deliberately fast.
+   - Click **Next**. Slide 3 (about 40 s): deliberately slow, with some pauses. Include one pause of about 5 seconds and one very short pause.
+8. About 1.5 minutes into the run, stay silent, click **Speak test line**, and say nothing until the line has finished playing. This is the echo test with headphones.
+9. Continue speaking. For the stop test, say one short final sentence and click **Stop** within about one second of your last word.
+10. Wait until the state is `stopped`. Check that the Chrome microphone indicator on the tab is gone, and that "Microphone released after stop" says yes.
+11. Click **Transcribe the recording (batch)** and wait for the side-by-side result.
+12. Optional, about 30 seconds: unplug the headphones, choose **Speakers**, click **Start live transcription**, stay silent, click **Speak test line**, wait until it finishes, click **Stop**. If you want a third run, repeat with **Browser echo cancellation** unticked.
+13. After each run, select the whole **Results summary** block, copy it, and paste it to me. Also tell me:
+    - how the delay felt while you spoke, and whether text appeared word by word or in phrases;
+    - how many words in the side-by-side view are highlighted red (missed by live) and green (added by live), and any word you noticed that was wrong;
+    - whether the spoken line was clearly audible and natural.
+
+### What only the live run can verify
+
+Whether the account can open a realtime session at all, the real error codes if not; whether one stream really feeds both the recorder and Scribe without silent failures; whether the word times count from the session start; how accurate the live text is against batch; the typical and worst delays; what happens to the last segment on Stop; the text-to-speech latency to first audio; the echo with and without headphones; and how the two pace definitions compare on real speech.
+
 ## Live coaching step 2: guardrails and simulation (built)
 
 No credits, no ElevenLabs or Gemini calls, no text to speech, no microphone.
@@ -481,7 +792,7 @@ No credits, no ElevenLabs or Gemini calls, no text to speech, no microphone.
 - **Simulation panel** (`SimulationPanel.tsx`, `useCoachingSimulation.ts`): shown only in fixture mode. It has the coaching option, the simulated speech buttons, Wait 10 s, Coach me on this slide, Reset, the latest decision, a log, and the current slide's numbers. The real Next and Previous drive the slide changes. Feedback is placeholder text. `SlideViewer` is now controlled by the page (`index` and `onIndexChange`).
 - **Tests:** `npm test` runs `coachingGuardrails.test.ts` (38 tests) with Node's built-in `node:test`. Node strips the TypeScript types itself, so no dependency was added. The test files are excluded from the app build and type-checked through `tsconfig.node.json`.
 
-What the tests cover: a slide flipped 50 times in a few seconds, returning to a covered slide, cooldown at 1 ms before and exactly at the limit, cooldown counting from the end of the feedback turn, zero words, one word under and exactly the minimum, exactly the dwell limit, exact and just-past pace thresholds in both directions, both coaching options, the manual button (bypasses problem check, dwell and cooldown; does not bypass minimum words or "already covered"), late words attributed by their own timestamp, invalid word counts, and a slide dropped by the cooldown not being queued. I also changed six comparison operators in the module one at a time (`<` to `<=` and so on) and each change made the tests fail.
+What the tests cover: a slide flipped 50 times in a few seconds, returning to a covered slide, cooldown at 1 ms before and exactly at the limit, cooldown counting from the end of the feedback turn, zero words, one word under and exactly the minimum, exactly the dwell limit, exact and just-past pace thresholds in both directions, both coaching options, the manual button (bypasses problem check, dwell and cooldown; does not bypass minimum words; allowed again on a covered slide since step 3), late words attributed by their own timestamp, invalid word counts, and a slide dropped by the cooldown not being queued. I also changed six comparison operators in the module one at a time (`<` to `<=` and so on) and each change made the tests fail.
 
 Tested in Edge (headless, scripted, backend started with empty API keys): 26 of 26 checks passed. They covered the panel appearing only in fixture mode, fast, slow, cooldown, too-few-words, too-quick, manual and already-covered decisions through the real Next and Previous, 50 flips adding no coaching, the every-slide option, a real PDF with the panel, no outside requests, no uncaught errors, and Silent mode in fixture mode through to the report.
 
@@ -576,10 +887,44 @@ Not verified: Silent mode with a real microphone, real Scribe, the real agent an
 | The AGENTS.md credits rule now covers Scribe Realtime and text to speech. Each starts only from a user click and never in tests, builds, page load or fixture mode. | Product owner decision. Both use ElevenLabs credits. |
 | The MediaRecorder stays in Live coaching by default until the step 3 spike answers the open question above. | Realtime keeps no audio, so it cannot satisfy the FR-05 retry rule or "never lose the recording" if the live connection fails. Not a final decision. |
 | Live coaching step 1 (slide viewer) reuses the PDF.js loader from `setup/pdf.ts`. The uploaded file is kept in memory in React state (`PdfResult.file`) and read only when the viewer opens. | "Reuse the existing loader" and the memory-only rule. |
-| Step 2 guardrails: **"Coach me on this slide" does not bypass "already covered".** A slide that already got feedback (automatic or manual) gets a "this slide already got feedback" message. It still bypasses the problem check, the minimum dwell and the cooldown, and it does not bypass the minimum words. | PRD FR-11 says the button bypasses dwell and cooldown, and that a slide counts as covered after on-demand feedback. It is silent about asking twice. Refusing is the simplest reading and stops a double click from repeating feedback. Easy to relax later (one check in `decideManual`). Tell me if you want a repeat allowed. |
-| "Pace is judged only with enough words" uses `MIN_WORDS_PER_SLIDE`, not a separate constant. | Automatic feedback already needs that many words, so one constant covers both. |
-| Pace is words divided by time on the slide, as in PRD FR-11. Silence at the start of a slide counts as time, so a slow start can read as slow pace. | Follows the PRD. Worth revisiting after the live spike if it flags too often. |
-| Automatic feedback is judged on the visit just ended (that stay's time and words). The manual button uses everything said on the slide across visits, and gives a pace flag only if the time on the slide is at least `MIN_SLIDE_DWELL_SECONDS`. | A flick back to an old slide must not trigger feedback about earlier speech. "So far on this slide" is the PRD wording for the button. The dwell condition stops a very short stay from producing a huge wpm. |
+| Step 3 (changed from step 2): **"Coach me on this slide" is allowed again on a slide that already got feedback.** It still bypasses the problem check, the minimum dwell and the cooldown, and it still needs the minimum words (counted across all visits to the slide). The slide stays covered, so automatic feedback still will not repeat. | Product owner decision. `decideManual` no longer checks "already covered". The "already covered" reason now applies only to automatic feedback. |
+| Step 3 spike: the Scribe Realtime model is **scribe_v3_live**, set once in ackend/src/config.ts. | The current docs and the installed SDK types both name it. scribe_v2_realtime is the API default and the older model. |
+| Step 3 spike: one microphone stream feeds the recorder and the live session through the SDK's manual audio mode (Scribe.connect with udioFormat, then connection.send) and a small AudioWorklet, not the SDK's microphone mode. | The SDK's microphone mode opens its own getUserMedia and cannot take an existing stream, so it would be a second microphone consumer. |
+| Step 3 spike: the token route takes maxSessionSeconds from the page (the smaller of COACHING_SESSION_CAP_SECONDS and the spike limit, now 120 s) and rejects values outside 10 to 1200 s. | Keeps the cap in coachingConfig.ts as the single source, while the backend refuses anything over the 20-minute recording cap. |
+| Step 3 spike: text to speech uses eleven_flash_v2_5 and mp3_44100_128, set in ackend/src/config.ts. The line limit is the request's maxFeedbackWords (35 from the config file), capped at 80 by the backend. | Flash v2.5 is the documented low-latency model. 192 kbps MP3 needs the Creator plan. |
+| Step 4: `POST /api/coach/feedback` uses the same Gemini path as `/api/evaluate`: the installed `@google/genai` 3.6.1 `ai.interactions.create` with `response_format { type: "text", mime_type: "application/json", schema }`, `system_instruction`, `store: false`, SDK retries off. The shared code moved from `routes/evaluate.ts` to `backend/src/gemini.ts`. | One proven call path for both. No new SDK method. I checked `system_instruction`, `response_format` and `output_text` in the installed `genai.d.ts`. |
+| Step 4: the coaching reply schema is `{ speak: boolean, comment: string }`. `speak: false` means "nothing useful to add", and the app stays silent and logs it. | The PRD asks the coach not to invent problems. The model needs an explicit way to say nothing. |
+| Step 4: the backend rejects a comment that has more than `maxFeedbackWords` words, is empty when `speak` is true, or mentions tone, confidence, nervousness, emotion, body language, eye contact, posture, gestures, facial expressions or filler words. A rejected answer gets one retry with the reasons, then `coach_malformed` and no comment. | PRD FR-11 content rules. The words are checked as whole words, so "standard deviation" or "stone" are not caught. The check is a backstop. The prompt states the rules. |
+| Step 4: the coach's Gemini timeout is 30 s (the report keeps 60 s). | A comment that takes longer than that has missed its moment. |
+| Step 4: Gemini `gemini_unavailable` (any 5xx, such as 503) is retried up to 3 times after 2 s, 5 s and 10 s, for both `/api/evaluate` and `/api/coach/feedback`. **429 is not retried**, and neither are bad keys, missing models, rejected requests or network errors. The retry for malformed output stays separate (once). Error codes are unchanged. | The task named `gemini_unavailable` only. A 429 is our code `gemini_quota_exceeded`, which usually means a quota that will not clear in 17 s. If you want 429 retried too, it is one line in `withUnavailableRetry`. Worst case for the report: 4 calls per attempt, so up to 8 Gemini calls and about 34 s of waiting before an error. |
+| Step 4: slide assignment uses one setting, `SLIDE_ASSIGNMENT_METHOD = 'arrival'` in `coachingConfig.ts`. Only "arrival" is built. The other names refuse with an error instead of guessing. | Owner's choice after the step 3 numbers. One setting so another method can replace it. |
+| Step 4: the coaching log lives in `CoachingSession` (React state through a small hook), newest first, with slide, reason, comment, whether it would be spoken, source (fixture, Gemini or error), decision time and arrival time. It is not sent anywhere yet. | Step 5 sends it to `/api/evaluate`. |
+| Step 4: a failed comment request is logged as an error entry and ends the feedback turn, so the cooldown starts then. The slide counts as covered. | Never get stuck in "thinking", and do not retry on a slide the presenter has already left. |
+| Step 4: the cooldown counts from when the comment text arrives, because nothing is spoken yet. | When text to speech is connected, it will count from the end of the audio. |
+| Step 4: in fixture mode the fixed reply in `fixtures/coach-feedback.json` (one per reason) appears after 400 ms (`FIXTURE_REPLY_DELAY_MS`), with no backend call. | Fixture first. The delay makes the waiting state visible and testable. |
+| Step 4: outside fixture mode the Live coaching page has no speech input yet, so "Coach me" only reports "too few words" and the backend is never called. | The live speech path (Scribe Realtime) is a later step, and AGENTS.md forbids credit use without a click on a working feature. || "Pace is judged only with enough words" uses `MIN_WORDS_PER_SLIDE`, not a separate constant. | Automatic feedback already needs that many words, so one constant covers both. |
+| Step 5: in fixture mode, the simulation's words are the fixture transcript's words in order, starting again at the top. The Live coaching transcript is those words joined, over the simulated clock time. | It needs real text for the Q&A and the report, and the fixture transcript matches the fixture Q&A and slides. |
+| Step 5: with no simulated words, End Presentation uses the fixture transcript and its own 62 s, and says so. | The task's fallback. The same duration rule as Silent mode's fixture run. |
+| Step 5: End Presentation with a comment still being fetched drops that comment (the slide stays covered) and says so on the ended view. | Simplest honest behaviour. Waiting would delay the end, and a late comment cannot affect a finished talk. |
+| Step 5: outside fixture mode, End Presentation shows "Live coaching recording is not wired yet" and calls nothing. | Task requirement. It does not pretend to work. |
+| Step 5: a Live coaching session always sends `liveCoaching`, even with no comments. Silent mode never sends it. | The report then says the coach made no comments, instead of looking like a Silent report. "No log sent" means the report is exactly as before. |
+| Step 5: failed or silent comments are sent with empty text, never the error message. | Error text is not presenter material and could mislead the report. |
+| Step 5: the liveCoaching section uses four change labels (`improved`, `no_change`, `worse`, `not_enough_data`) and has no score. | "Did pace and clarity change" needs a categorical answer. A label is not a number, so it cannot leak into `overallScore`. |
+| Step 5: evidence quotes may come from the coaching comments only when a log is sent. | A Silent report keeps the old quote source exactly. |
+| Step 5: the coaching fixture report has its own file, `report-output-coaching.json`, with presentation quotes from the first ten fixture words. | A simulated transcript can be short. Any non-empty one starts with those ten words, so the fixture always passes the same quote check. The Silent fixture is unchanged. |
+| Step 5: the report page shows "Gemini is busy" only after the fact (`meta.busyRetries`). During the wait it shows elapsed time, and after 15 s a general note. | One JSON response cannot carry progress. A live status needs streaming, which is proposed above and awaits approval. |
+| Step 5: `coachingResult.ts` imports nothing at runtime and receives Silent mode's `buildResult` as a parameter. | It keeps the file testable under Node, and keeps Silent mode's files unchanged. || Pace is words divided by time on the slide, as in PRD FR-11. Silence at the start of a slide counts as time, so a slow start can read as slow pace. | Follows the PRD. Worth revisiting after the live spike if it flags too often. |
+| Step 6: in real mode the batch transcript of the recording is the transcript for the Q&A and report, and its word count and duration give the pace. The live transcript is used only by the coach. | Product owner choice. Same rule as Silent mode, and the batch transcript is the more accurate one (step 3 run). |
+| Step 6: live words come from partial transcripts (the new words in each), plus any words a commit adds, at arrival time. No word timestamps are requested in the main app. | Owner's choice of arrival-time assignment. Partials carry no word times (step 3 run), and committed timestamps lagged 11 to 35 s. |
+| Step 6: words arriving while the coach speaks, or within 800 ms after (`ECHO_TAIL_MS`), are not counted for any slide and are shown as "ignored". | Echo is unverified. Losing a few presenter words is safer than the coach's voice creating fake slide words. |
+| Step 6: the cooldown starts when the coach's audio ends ('spoken', 'stopped' or 'voice failed'). | Task requirement. Comments with no text end the turn at once. |
+| Step 6: End Presentation cuts off any coach audio and marks that comment "audio stopped". | The presenter has finished. Playing on would delay the recording's end. |
+| Step 6: the session cap (600 s) stops live transcription and the recorder, keeps the recording and offers Transcribe. **This conflicts with PRD FR-12**, which says only coaching ends at the cap and the presentation continues. | Task instruction for this step. The PRD wins under AGENTS.md, so this needs your decision (below). |
+| Step 6: a dropped live connection (socket close or a fatal Scribe error) stops only the coach. The recorder and microphone keep running, and End Presentation still works. `commit_throttled` and `insufficient_audio_activity` are ignored. | Never lose the recording. The two ignored errors mean a commit had nothing to do, not that the session broke. |
+| Step 6: the Live coaching page fixes fixture or real mode when it opens. The toggle shows a note instead of swapping the view. | Swapping the view would close the microphone and drop a live recording. |
+| Step 6: Start presenting asks for the token before opening the microphone. | A missing key or quota problem fails before the browser asks for microphone permission. |
+| Step 6: "I am wearing headphones" is a reminder, not a gate. Without it the page shows a warning. | Task asks to tell the user. Blocking Start would stop people who use speakers on purpose. |
+| Step 6: browser echo cancellation is always on in the main app (`/coach-lab` keeps its toggle). | The safer default while echo is unverified. || Automatic feedback is judged on the visit just ended (that stay's time and words). The manual button uses everything said on the slide across visits, and gives a pace flag only if the time on the slide is at least `MIN_SLIDE_DWELL_SECONDS`. | A flick back to an old slide must not trigger feedback about earlier speech. "So far on this slide" is the PRD wording for the button. The dwell condition stops a very short stay from producing a huge wpm. |
 | Words are attributed to a slide by their own timestamp, not by when they arrive. | Live transcripts arrive late. Words said on slide 1 still count for slide 1 after the presenter has moved on. |
 | The cooldown counts from the end of the last feedback turn. In the simulation the placeholder feedback is instant, so it counts from the moment of the decision. | PRD FR-12 wording. Real audio will give a real end time in step 4. |
 | The mid-sentence rule (`COACHING_SPEECH_PAUSE_MS`) is not built in step 2. | It needs timestamps of live partial transcripts, which exist only after the step 3 spike. Step 5 adds it when automatic triggers go live. |
@@ -596,6 +941,6 @@ Decided by the product owner: **1.** Design B is approved. **5.** The proposed v
 
 1. ~~Design A or Design B?~~ Design B. PRD FR-11, Milestones 8 and 9 and the AGENTS.md credits rule are updated.
 2. **Which ElevenLabs plan for the demo?** The Free plan has 15 agent minutes a month, and its credits already ran out once. I could not check whether Scribe Realtime or text to speech are available on your plan.
-3. **Which voice for the coach?** Design B needs `ELEVENLABS_COACH_VOICE_ID`. Use the same voice as the Q&A agent so the audience member sounds the same.
+3. **Which voice for the coach?** Design B needs `ELEVENLABS_COACH_VOICE_ID`. Ideally the same voice as the Q&A agent. On the Free plan the API cannot use Voice Library voices (ElevenLabs docs), so if the agent uses a library voice the coach needs a default or own voice instead.
 4. **May a short live spike run?** It tests one microphone stream feeding both the recorder and Scribe Realtime, and measures latency. It uses a few minutes of credits and would be behind a button.
 5. **Proposed new values.** Confirm `FEEDBACK_MAX_WORDS = 35`, `COACHING_SPEECH_PAUSE_MS = 1500` and `COACHING_SESSION_CAP_SECONDS = 600`.

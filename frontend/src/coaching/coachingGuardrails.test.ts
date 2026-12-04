@@ -323,11 +323,21 @@ describe('"Coach me on this slide" (manual)', () => {
     mustSkip(decideManual(start(1, 0), dwell), 'too_few_words')
   })
 
-  it('does not bypass "already covered"', () => {
+  it('is allowed again on a slide that already got feedback', () => {
     let s = speak(start(1, 0), words, dwell)
     mustCoach(decideManual(s, dwell))
     s = feedback(s, 1, dwell, dwell)
-    mustSkip(decideManual(s, dwell + SEC), 'already_covered')
+    assert.equal(slideStats(s, 1, dwell + SEC).feedbackGiven, true)
+    mustCoach(decideManual(s, dwell + SEC))
+    // The slide stays covered, so a repeat does not change the automatic rule.
+    s = feedback(s, 1, dwell + SEC, dwell + SEC)
+    assert.equal(slideStats(s, 1, dwell + 2 * SEC).feedbackGiven, true)
+  })
+
+  it('a covered slide still needs the minimum words', () => {
+    // Feedback was given on slide 1, then the presenter moved on and slide 1 has no words in this fresh tracker view.
+    const s = feedback(start(1, 0), 1, 0, 0)
+    mustSkip(decideManual(s, dwell), 'too_few_words')
   })
 
   it('after manual feedback the slide is covered for the automatic check too', () => {

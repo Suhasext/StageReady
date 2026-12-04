@@ -2,6 +2,7 @@ import express from "express";
 import { PORT, elevenLabsAgentId, elevenLabsKey, geminiConfigured } from "./config.js";
 import { errorHandler } from "./errors.js";
 import { agentRouter } from "./routes/agent.js";
+import { coachRouter } from "./routes/coach.js";
 import { evaluateRouter } from "./routes/evaluate.js";
 import { preflightRouter } from "./routes/preflight.js";
 import { transcribeRouter } from "./routes/transcribe.js";
@@ -23,6 +24,7 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api", transcribeRouter);
 app.use("/api", agentRouter);
+app.use("/api", coachRouter);
 app.use("/api", evaluateRouter);
 app.use("/api", preflightRouter);
 

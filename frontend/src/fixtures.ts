@@ -1,4 +1,5 @@
 // SYNTHETIC fixtures from /fixtures. Fixture mode replays these instead of calling ElevenLabs.
+import coachFeedback from '../../fixtures/coach-feedback.json'
 import presentation from '../../fixtures/presentation-transcript.json'
 import qa from '../../fixtures/qa-transcript.json'
 import slideSet from '../../fixtures/slides.json'
@@ -11,6 +12,10 @@ export const FIXTURE_FILE_NAME: string = slideSet.fileName
 export const FIXTURE_BACKGROUND: string = slideSet.background
 export const FIXTURE_SLIDES: Slide[] = slideSet.slides
 export const FIXTURE_TRANSCRIPT: string = presentation.text
+/** The fixture transcript's words in order. The Live coaching simulation "speaks" these, so its transcript reads like a talk. */
+export const FIXTURE_TRANSCRIPT_WORDS: readonly string[] = presentation.text.split(/\s+/).filter(Boolean)
+/** Fixed coaching comments by reason code. {slide} stands for the slide number. */
+export const FIXTURE_COACH_REPLIES: Record<'pace_fast' | 'pace_slow' | 'slide_complete' | 'manual', { speak: boolean; comment: string }> = coachFeedback.replies
 export const FIXTURE_QA_PERSONA = qa.persona as 'professor' | 'investor' | 'beginner' | 'interviewer'
 export const FIXTURE_QA_TURNS: HistoryTurn[] = qa.turns.map((t) => ({
   role: t.role === 'agent' ? 'agent' : 'user',

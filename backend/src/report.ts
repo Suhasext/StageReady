@@ -1,4 +1,15 @@
 import * as z from "zod";
+import type { Generate } from "./gemini.js";
+import {
+  FLAGGED_CAP,
+  LIVE_COACHING_JSON_SCHEMA,
+  LIVE_COACHING_RULE,
+  coachingLogText,
+  liveCoachingProse,
+  liveCoachingSchema,
+  type LiveCoachingInput,
+  type LiveCoachingReport,
+} from "./liveCoachingReport.js";
 import { dataSection, personaPerspective, slideText, type Persona, type Slide } from "./personas.js";
 
 export const CATEGORY_KEYS = ["content", "clarity", "audienceReadiness", "qaPerformance"] as const;
@@ -81,8 +92,21 @@ export const reportSchema = z.object({
   improvements: z.array(z.object({ action: text, why: text })).min(1),
   qaFeedback: z.array(z.object({ question: text, answerSummary: text, assessment: text })),
   summary: text,
+  liveCoaching: liveCoachingSchema.optional(),
 });
 export type GeminiReport = z.infer<typeof reportSchema>;
+
+/** The report schema for a Live coaching session: the Silent schema plus a required liveCoaching section. */
+export const REPORT_JSON_SCHEMA_WITH_COACHING = {
+  ...REPORT_JSON_SCHEMA,
+  properties: { ...REPORT_JSON_SCHEMA.properties, liveCoaching: LIVE_COACHING_JSON_SCHEMA },
+  required: [...REPORT_JSON_SCHEMA.required, "liveCoaching"],
+} as const;
+
+/** The schema Gemini gets for this session. A Silent session gets exactly the old schema. */
+export function reportJsonSchemaFor(input: Pick<EvaluationInput, "liveCoaching">): object {
+  return input.liveCoaching ? REPORT_JSON_SCHEMA_WITH_COACHING : REPORT_JSON_SCHEMA;
+}
 
 // ---- Input ----
 
@@ -95,6 +119,8 @@ export interface EvaluationInput {
   wordsPerMinute: number | null;
   qaTranscript: string;
   qaSource: "history" | "sdk-fallback" | "fixture";
+  /** Live coaching sessions only. Null or missing for Silent mode, whose report is unchanged. */
+  liveCoaching?: LiveCoachingInput | null;
 }
 
 // ---- Output ----
@@ -110,6 +136,8 @@ export interface FinalReport extends GeminiReport {
   /** Average of the four category scores, one decimal. Delivery has no score and is not included. */
   overallScore: number;
   delivery: Delivery;
+  /** Live coaching sessions only. Not scored, and not part of overallScore. */
+  liveCoaching?: LiveCoachingReport;
 }
 
 /** Pace is reported only when it is a plausible number. It is never scored. */
@@ -142,10 +170,14 @@ const normalize = (s: string) =>
     .replace(/[^a-z0-9']+/g, " ")
     .trim()} `;
 
-/** Builds the text that evidence must come from: both transcripts, without speaker labels or the interrupted marker. */
-export function evidenceSource(input: Pick<EvaluationInput, "presentationTranscript" | "qaTranscript">): string {
+/**
+ * Builds the text that evidence must come from: both transcripts without speaker labels or the interrupted marker,
+ * plus, for a Live coaching session, the coach's comments from the coaching log.
+ */
+export function evidenceSource(input: Pick<EvaluationInput, "presentationTranscript" | "qaTranscript" | "liveCoaching">): string {
   const qa = input.qaTranscript.replace(/^(Audience|Presenter):\s*/gim, "").replace(/\(interrupted\)/g, " ");
-  return normalize(`${input.presentationTranscript}\n${qa}`);
+  const coaching = (input.liveCoaching?.comments ?? []).map((c) => c.comment).join("\n");
+  return normalize(`${input.presentationTranscript}\n${qa}\n${coaching}`);
 }
 
 /** True when every part of the excerpt (split at "...") appears word for word in the transcripts. */
@@ -186,6 +218,16 @@ export function validateReport(raw: string, input: EvaluationInput): Validation 
       else if (!isQuoted(excerpt, source)) issues.push(`categories.${key}.evidence[${i}]: not copied word for word from the transcripts`);
     });
   }
+  // Live coaching: the section is required when a coaching log was sent, and ignored when it was not.
+  let coaching: LiveCoachingReport | undefined;
+  if (input.liveCoaching) {
+    coaching = report.liveCoaching;
+    if (!coaching) issues.push("liveCoaching: missing, but this session used Live coaching");
+    coaching?.evidence.forEach((excerpt, i) => {
+      if (wordCount(excerpt) > MAX_EVIDENCE_WORDS) issues.push(`liveCoaching.evidence[${i}]: longer than ${MAX_EVIDENCE_WORDS} words`);
+      else if (!isQuoted(excerpt, source)) issues.push(`liveCoaching.evidence[${i}]: not copied word for word from the transcripts or the coaching log`);
+    });
+  }
   const prose = [
     ...CATEGORY_KEYS.map((k) => report.categories[k].feedback),
     ...report.strengths,
@@ -193,13 +235,16 @@ export function validateReport(raw: string, input: EvaluationInput): Validation 
     ...report.improvements.flatMap((i) => [i.action, i.why]),
     ...report.qaFeedback.flatMap((q) => [q.answerSummary, q.assessment]),
     report.summary,
+    ...(coaching ? liveCoachingProse(coaching) : []),
   ];
   if (prose.some((p) => UNASSESSABLE.test(p))) issues.push("comments on body language, eye contact, gestures or tone, which a transcript cannot show");
-  return issues.length ? { ok: false, issues } : { ok: true, report };
+  if (issues.length) return { ok: false, issues };
+  const { liveCoaching: _ignored, ...silent } = report;
+  return { ok: true, report: coaching ? { ...silent, liveCoaching: coaching } : silent };
 }
 
 export function finalizeReport(report: GeminiReport, input: EvaluationInput): FinalReport {
-  return {
+  const final: FinalReport = {
     persona: input.persona,
     categories: report.categories,
     strengths: report.strengths.slice(0, LIST_CAPS.strengths),
@@ -210,11 +255,16 @@ export function finalizeReport(report: GeminiReport, input: EvaluationInput): Fi
     overallScore: overallScore(report),
     delivery: buildDelivery(input.wordsPerMinute),
   };
+  // The section is added only when a coaching log was sent, so a Silent report keeps exactly its old shape.
+  if (input.liveCoaching && report.liveCoaching) {
+    final.liveCoaching = { ...report.liveCoaching, flagged: report.liveCoaching.flagged.slice(0, FLAGGED_CAP) };
+  }
+  return final;
 }
 
 // ---- Prompt ----
 
-export function buildSystemInstruction(persona: Persona): string {
+export function buildSystemInstruction(persona: Persona, liveCoaching = false): string {
   const p = personaPerspective(persona);
   return [
     "You evaluate one practice session in StageReady, a presentation practice tool. The session had a spoken presentation, then a spoken Q&A with an AI audience member. You write a structured feedback report as JSON that matches the response schema.",
@@ -230,6 +280,7 @@ export function buildSystemInstruction(persona: Persona): string {
     "8. qaFeedback has one entry per main question the audience asked, in order. Skip the greeting and the closing. If the audience asked no question, return an empty list.",
     "9. Improvements must be specific and actionable, and tied to something that happened in this session.",
     '10. Write in plain English and address the presenter as "you".',
+    ...(liveCoaching ? [LIVE_COACHING_RULE] : []),
     "",
     'In the Q&A transcript, "Audience:" lines are the AI audience member and "Presenter:" lines are the presenter. "(interrupted)" marks a line that was cut off.',
   ].join("\n");
@@ -253,6 +304,7 @@ export function buildEvaluationInput(input: EvaluationInput, retryNote?: string)
     ...dataSection("SLIDES", slideText(input.slides), "(no slide text provided)"),
     ...dataSection("PRESENTATION TRANSCRIPT", input.presentationTranscript, "(empty)"),
     ...dataSection("Q&A TRANSCRIPT", input.qaTranscript, "(empty)"),
+    ...(input.liveCoaching ? dataSection("LIVE COACHING LOG", coachingLogText(input.liveCoaching), "(empty)") : []),
     ...(retryNote ? [`Your previous answer was rejected for these reasons: ${retryNote}. Return a corrected report that follows every rule.`] : []),
   ].join("\n");
 }
@@ -260,7 +312,7 @@ export function buildEvaluationInput(input: EvaluationInput, retryNote?: string)
 // ---- Generate, validate, retry once ----
 
 /** Produces one raw JSON string from the model. On the second attempt the prompt ends with the reasons the first was rejected. */
-export type Generate = (system: string, prompt: string) => Promise<string>;
+export type { Generate };
 
 export class MalformedReportError extends Error {
   constructor(public readonly issues: string[]) {
@@ -269,7 +321,7 @@ export class MalformedReportError extends Error {
 }
 
 export async function generateReport(input: EvaluationInput, generate: Generate): Promise<{ report: FinalReport; attempts: number }> {
-  const system = buildSystemInstruction(input.persona);
+  const system = buildSystemInstruction(input.persona, Boolean(input.liveCoaching));
   let issues: string[] = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const raw = await generate(system, buildEvaluationInput(input, attempt > 1 ? issues.join("; ") : undefined));

@@ -1,16 +1,19 @@
 import { readFileSync } from "node:fs";
-import { GoogleGenAI } from "@google/genai";
 import { Router } from "express";
-import { geminiKey, geminiModel, redact } from "../config.js";
+import { geminiKey, geminiModel } from "../config.js";
 import { ApiError } from "../errors.js";
+import { geminiError, geminiGenerate, withUnavailableRetry } from "../gemini.js";
 import { PERSONAS, type Persona } from "../personas.js";
-import { MalformedReportError, REPORT_JSON_SCHEMA, generateReport, type EvaluationInput, type Generate } from "../report.js";
+import { parseLiveCoaching } from "../liveCoachingReport.js";
+import { MalformedReportError, generateReport, reportJsonSchemaFor, type EvaluationInput, type Generate } from "../report.js";
 import { LIMITS, optionalString, parseSlides } from "../validate.js";
 
 const GEMINI_TIMEOUT_MS = 60_000;
 const QA_SOURCES = ["history", "sdk-fallback", "fixture"] as const;
 /** Synthetic Gemini output used in fixture mode. Same folder as the other fixtures; same depth from src/ and dist/. */
 const FIXTURE_REPORT_URL = new URL("../../../fixtures/report-output.json", import.meta.url);
+/** The same, for a Live coaching session: it has the liveCoaching section. */
+const FIXTURE_COACHING_REPORT_URL = new URL("../../../fixtures/report-output-coaching.json", import.meta.url);
 
 function requiredTranscript(value: unknown, field: string, code: string, message: string): string {
   const text = optionalString(value, field, LIMITS.transcript);
@@ -42,58 +45,19 @@ export function parseEvaluationBody(body: Record<string, unknown>): EvaluationIn
     // An invalid pace is not an error: Delivery is then reported as not assessed.
     wordsPerMinute: optionalNumber(body.wordsPerMinute),
     qaSource: (QA_SOURCES as readonly string[]).includes(body.qaSource as string) ? (body.qaSource as EvaluationInput["qaSource"]) : "history",
+    liveCoaching: parseLiveCoaching(body.liveCoaching),
   };
 }
 
-/** Turns an @google/genai error into one of our error codes. The SDK errors carry the HTTP status as `status`. */
-export function geminiError(err: unknown): ApiError {
-  const status = typeof (err as { status?: unknown })?.status === "number" ? (err as { status: number }).status : null;
-  const detail = redact(err instanceof Error ? err.message : String(err)).slice(0, 300);
-  if (status === 429) {
-    return new ApiError(429, "gemini_quota_exceeded", "Gemini's rate limit or daily quota is used up. Wait a minute and retry, or check your limits in Google AI Studio.", detail);
-  }
-  if (status === 401 || status === 403 || (status === 400 && /api key/i.test(detail))) {
-    return new ApiError(
-      502,
-      "gemini_auth",
-      "Gemini rejected the API key, or this Google project cannot use the Gemini API (for example, the free tier needs verification). Check GEMINI_API_KEY in Google AI Studio.",
-      detail,
-    );
-  }
-  if (status === 404) {
-    return new ApiError(502, "gemini_model_not_found", "Gemini could not find the model. Check GEMINI_MODEL in backend/.env, or remove it to use the default.", detail);
-  }
-  if (status === 400) return new ApiError(502, "gemini_request_rejected", "Gemini rejected the report request.", detail);
-  if (status !== null && status >= 500) return new ApiError(502, "gemini_unavailable", "Gemini is temporarily unavailable. Retry in a moment.", detail);
-  return new ApiError(502, "gemini_unreachable", "Could not reach Gemini (network error or timeout). Check your internet connection and retry.", detail);
-}
-
-let client: { key: string; ai: GoogleGenAI } | null = null;
-
-function geminiGenerate(key: string): Generate {
-  if (!client || client.key !== key) client = { key, ai: new GoogleGenAI({ apiKey: key }) };
-  const ai = client.ai;
-  return async (system, prompt) => {
-    // Structured output through the Interactions API, as the current Gemini docs show:
-    // response_format { type: "text", mime_type: "application/json", schema }. store: false keeps the request out of storage.
-    const interaction = await ai.interactions.create(
-      {
-        model: geminiModel(),
-        system_instruction: system,
-        input: prompt,
-        response_format: { type: "text", mime_type: "application/json", schema: REPORT_JSON_SCHEMA },
-        store: false,
-      },
-      { timeout: GEMINI_TIMEOUT_MS, maxRetries: 0 },
-    );
-    return interaction.output_text ?? "";
+const fixtureGenerate =
+  (url: URL): Generate =>
+  async () => {
+    const file = JSON.parse(readFileSync(url, "utf8")) as { output: unknown };
+    return JSON.stringify(file.output);
   };
-}
 
-const fixtureGenerate: Generate = async () => {
-  const file = JSON.parse(readFileSync(FIXTURE_REPORT_URL, "utf8")) as { output: unknown };
-  return JSON.stringify(file.output);
-};
+/** Kept for existing imports. The mapping now lives in gemini.ts. */
+export { geminiError };
 
 export const evaluateRouter = Router();
 
@@ -102,7 +66,9 @@ export const evaluateRouter = Router();
  * it, retries once if it is malformed, then adds overallScore and Delivery. With `fixture: true` the synthetic output in
  * /fixtures goes through the same validation and Gemini is not called. Nothing is stored or logged.
  * Error codes: gemini_not_configured (503), gemini_quota_exceeded (429), gemini_auth, gemini_model_not_found,
- * gemini_request_rejected, gemini_unavailable, gemini_unreachable, report_malformed (502).
+ * gemini_request_rejected, gemini_unavailable, gemini_unreachable, report_malformed (502), invalid_live_coaching (400).
+ * With an optional `liveCoaching` log the report gets a liveCoaching section (no score). Without it the report is unchanged.
+ * meta.busyRetries says how often Gemini was busy and the call was retried. It is only known once the response is sent.
  */
 evaluateRouter.post("/evaluate", async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -114,8 +80,15 @@ evaluateRouter.post("/evaluate", async (req, res) => {
   }
 
   let result: Awaited<ReturnType<typeof generateReport>>;
+  // How many times Gemini was busy (5xx) and the backend waited and retried. Known only once the report is done.
+  let busyRetries = 0;
   try {
-    result = await generateReport(input, fixture ? fixtureGenerate : geminiGenerate(key as string));
+    const generate = fixture
+      ? fixtureGenerate(input.liveCoaching ? FIXTURE_COACHING_REPORT_URL : FIXTURE_REPORT_URL)
+      : withUnavailableRetry(geminiGenerate(key as string, reportJsonSchemaFor(input), GEMINI_TIMEOUT_MS), undefined, undefined, () => {
+          busyRetries += 1;
+        });
+    result = await generateReport(input, generate);
   } catch (err) {
     if (err instanceof MalformedReportError) {
       throw new ApiError(
@@ -131,6 +104,13 @@ evaluateRouter.post("/evaluate", async (req, res) => {
 
   res.json({
     report: result.report,
-    meta: { fixture, model: fixture ? "fixture (synthetic)" : geminiModel(), attempts: result.attempts, qaSource: input.qaSource },
+    meta: {
+      fixture,
+      model: fixture ? "fixture (synthetic)" : geminiModel(),
+      attempts: result.attempts,
+      busyRetries,
+      qaSource: input.qaSource,
+      liveCoaching: Boolean(input.liveCoaching),
+    },
   });
 });

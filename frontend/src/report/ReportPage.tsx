@@ -1,11 +1,95 @@
+import { useEffect, useState } from 'react'
 import { PERSONA_CARDS, type Persona } from '../setup/personas'
 import { Btn } from '../shared/Btn'
-import type { Category, CategoryKey, EvaluateResponse } from './api'
+import type { Category, CategoryKey, CoachingChange, EvaluateResponse, LiveCoachingSection } from './api'
 
 export type ReportState =
-  | { status: 'loading' }
+  | { status: 'loading'; attempt: number; startedAt: number }
   | { status: 'error'; code: string; message: string }
   | { status: 'done'; data: EvaluateResponse }
+
+/** After this long the page explains that the backend may be waiting for a busy Gemini. */
+const SLOW_NOTICE_MS = 15_000
+
+/**
+ * The status while the report is being made. The backend answers in one response, so the page cannot see Gemini being
+ * busy while it happens. It shows the elapsed time and, after a while, says what the backend does in that case.
+ */
+function ReportProgress({ attempt, startedAt }: { attempt: number; startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+  const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000))
+  return (
+    <div role="status" data-testid="report-progress" className="space-y-1 rounded bg-amber-50 p-4 text-amber-900">
+      <p className="font-semibold">
+        {attempt > 1 ? `Retrying the report (attempt ${attempt})` : 'Generating report'}… {elapsed} s
+      </p>
+      <p className="text-sm">Gemini reads your slides and both transcripts. This can take up to a minute.</p>
+      {now - startedAt >= SLOW_NOTICE_MS && (
+        <p className="text-sm">
+          Still working. If Gemini is busy, the backend waits and retries by itself, up to 3 times (after 2, 5 and 10 seconds). This page cannot see those retries
+          while they happen; it reports them when the report arrives.
+        </p>
+      )}
+    </div>
+  )
+}
+
+const CHANGE_LABEL: Record<CoachingChange, string> = {
+  improved: 'Improved',
+  no_change: 'No clear change',
+  worse: 'Got worse',
+  not_enough_data: 'Not enough data',
+}
+
+function LiveCoachingCard({ section }: { section: LiveCoachingSection }) {
+  return (
+    <section aria-label="Live coaching" data-testid="live-coaching-section" className="space-y-3 rounded-lg border border-indigo-300 bg-indigo-50 p-4">
+      <header className="space-y-1">
+        <h2 className="text-xl font-semibold text-slate-900">Live coaching</h2>
+        <p className="text-xs text-indigo-900">From the comments the live coach gave during your presentation. Not scored, and not part of the overall score.</p>
+      </header>
+      <p className="text-slate-800">{section.summary}</p>
+      {section.flagged.length > 0 && (
+        <div>
+          <h3 className="text-sm font-semibold text-slate-800">What the coach flagged</h3>
+          <ul className="list-disc space-y-1 pl-5 text-slate-800">
+            {section.flagged.map((f, i) => (
+              <li key={i}>{f}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <dl className="grid gap-2 sm:grid-cols-2">
+        {(
+          [
+            ['Pace after feedback', section.paceAfterFeedback],
+            ['Clarity after feedback', section.clarityAfterFeedback],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className="rounded border border-indigo-200 bg-white p-3">
+            <dt className="text-sm font-semibold text-slate-800">
+              {label}: {CHANGE_LABEL[value.change]}
+            </dt>
+            <dd className="text-sm text-slate-700">{value.note}</dd>
+          </div>
+        ))}
+      </dl>
+      {section.evidence.length > 0 && (
+        <ul className="space-y-1">
+          {section.evidence.map((e, i) => (
+            <li key={i} className="border-l-4 border-indigo-300 pl-2 text-sm italic text-slate-600">
+              “{e}”
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 const CATEGORY_NAMES: Record<CategoryKey, string> = {
   content: 'Content',
@@ -72,11 +156,7 @@ export function ReportPage({
         <p className="text-slate-600">Audience: {personaName}</p>
       </header>
 
-      {state.status === 'loading' && (
-        <p role="status" className="rounded bg-amber-50 p-4 text-amber-900">
-          Generating your report… Gemini reads your slides and both transcripts. This can take up to a minute.
-        </p>
-      )}
+      {state.status === 'loading' && <ReportProgress key={state.startedAt} attempt={state.attempt} startedAt={state.startedAt} />}
 
       {state.status === 'error' && (
         <div role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-4 text-sm text-red-800">
@@ -117,6 +197,12 @@ function ReportBody({ data }: { data: EvaluateResponse }) {
       {meta.qaSource === 'sdk-fallback' && (
         <p className="rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
           The Q&amp;A part is based on the lower-accuracy live transcript, because the final transcript could not be fetched.
+        </p>
+      )}
+      {(meta.busyRetries ?? 0) > 0 && (
+        <p data-testid="busy-note" className="rounded border border-slate-300 bg-slate-50 p-3 text-sm text-slate-700">
+          Gemini was busy {meta.busyRetries === 1 ? 'once' : `${meta.busyRetries} times`} while making this report. The backend waited and retried, which is why it
+          took longer.
         </p>
       )}
 
@@ -176,6 +262,8 @@ function ReportBody({ data }: { data: EvaluateResponse }) {
         <ListCard title="Strengths" items={report.strengths} tone="green" />
         <ListCard title="Weaknesses" items={report.weaknesses} tone="amber" />
       </div>
+
+      {report.liveCoaching && <LiveCoachingCard section={report.liveCoaching} />}
 
       <section className="space-y-2 rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="text-xl font-semibold text-slate-900">Recommendations</h2>

@@ -56,6 +56,7 @@ Keep this layout unless the user approves a change.
 npm install
 npm run dev        # Express server, PORT from .env (default 5000)
 npm run typecheck
+npm test           # unit tests with a fake Gemini, no network
 npm run build
 
 # Frontend (from /frontend)

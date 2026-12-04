@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react'
 import { CoachingPresentationPage } from './coaching/CoachingPresentationPage'
+import { liveCoachingPayload, type CoachingResult } from './coaching/coachingResult'
+import CoachLab from './coaching/lab/CoachLab'
 import { ApiRequestError } from './feasibility/api'
 import FeasibilityPage from './feasibility/FeasibilityPage'
 import { FIXTURE_MODE_DEFAULT } from './fixtures'
@@ -13,6 +15,8 @@ import { SetupPage, type SetupData } from './setup/SetupPage'
 
 /** The Milestone 2 voice test page, kept for reference. It can use ElevenLabs credits. */
 const LAB_PATH = '/lab'
+/** The Live coaching live spike (build step 3). It can use credits, and only when its buttons are clicked. */
+const COACH_LAB_PATH = '/coach-lab'
 
 function FixtureToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -33,15 +37,20 @@ export default function App() {
   const [presentation, setPresentation] = useState<PresentationResult | null>(null)
   const [qaResult, setQaResult] = useState<QaResult | null>(null)
   const [report, setReport] = useState<ReportState | null>(null)
+  // Live coaching only: the coaching log and per-slide stats from End Presentation. Null in Silent mode.
+  const [coaching, setCoaching] = useState<CoachingResult | null>(null)
   // Changes on every new session, so each page mounts fresh and keeps nothing from the last run.
   const [sessionId, setSessionId] = useState(0)
   // Only the latest report request may update the page. A late answer from an abandoned session is dropped.
   const reportRequest = useRef(0)
+  // 1 for the first report request, then 2, 3... for each Retry after an error. Shown on the report page.
+  const reportAttempt = useRef(0)
 
   const generateReport = () => {
     if (!setup || !presentation || !qaResult) return
     const id = ++reportRequest.current
-    setReport({ status: 'loading' })
+    reportAttempt.current = report?.status === 'error' ? reportAttempt.current + 1 : 1
+    setReport({ status: 'loading', attempt: reportAttempt.current, startedAt: Date.now() })
     setView('report')
     evaluateSession({
       persona: setup.persona,
@@ -53,6 +62,8 @@ export default function App() {
       qaTranscript: qaResult.transcript,
       qaSource: qaResult.source,
       fixture: presentation.fixture || qaResult.fixture,
+      // Only a Live coaching session sends the field, so a Silent request is exactly as before.
+      ...(setup.mode === 'coaching' && coaching ? { liveCoaching: liveCoachingPayload(coaching) } : {}),
     })
       .then((data) => {
         if (id === reportRequest.current) setReport({ status: 'done', data })
@@ -73,11 +84,21 @@ export default function App() {
     setPresentation(null)
     setQaResult(null)
     setReport(null)
+    setCoaching(null)
     setSessionId((n) => n + 1)
     setView('setup')
   }
 
   const toggle = <FixtureToggle on={fixtureMode} onChange={setFixtureMode} />
+
+  if (window.location.pathname === COACH_LAB_PATH) {
+    return (
+      <>
+        {toggle}
+        <CoachLab fixtureMode={fixtureMode} />
+      </>
+    )
+  }
 
   if (window.location.pathname === LAB_PATH) {
     return (
@@ -117,7 +138,20 @@ export default function App() {
     return (
       <>
         {toggle}
-        <CoachingPresentationPage key={sessionId} setup={setup} fixtureMode={fixtureMode} onBack={() => setView('setup')} />
+        <CoachingPresentationPage
+          key={sessionId}
+          setup={setup}
+          fixtureMode={fixtureMode}
+          onBack={() => setView('setup')}
+          onResult={(result, coachingResult) => {
+            setPresentation(result)
+            setCoaching(coachingResult)
+          }}
+          onContinue={() => {
+            setQaResult(null)
+            setView('qa')
+          }}
+        />
       </>
     )
   }
@@ -152,6 +186,7 @@ export default function App() {
           setPresentation(null)
           setQaResult(null)
           setReport(null)
+          setCoaching(null)
           setView('presentation')
         }}
       />
