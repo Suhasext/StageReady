@@ -540,8 +540,8 @@ export function Lab({ store, fixtureMode }: { store: LabStore; fixtureMode: bool
         {health ? (
           <ul className="list-disc pl-5">
             <li>Backend reachable through the Vite proxy: {health.status}</li>
-            <li>ELEVENLABS_API_KEY set: {String(health.configured.elevenLabsKey)}</li>
-            <li>ELEVENLABS_AGENT_ID set: {String(health.configured.elevenLabsAgentId)}</li>
+            <li>ELEVENLABS_API_KEY set: {String(health.configured?.elevenLabsKey ?? 'hidden (access code needed)')}</li>
+            <li>ELEVENLABS_AGENT_ID set: {String(health.configured?.elevenLabsAgentId ?? 'hidden (access code needed)')}</li>
           </ul>
         ) : (
           <p className="text-red-700">{healthError ?? 'Checking…'}</p>

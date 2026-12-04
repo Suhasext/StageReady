@@ -1,7 +1,7 @@
 import { Router } from "express";
 import multer, { MulterError } from "multer";
 import { ApiError, QUOTA_MESSAGE, isQuotaError, upstreamInfo } from "../errors.js";
-import { ELEVENLABS_API_BASE, MAX_AUDIO_BYTES, SCRIBE_MODEL_ID, elevenLabsKey } from "../config.js";
+import { ELEVENLABS_API_BASE, MAX_AUDIO_BYTES, SCRIBE_MODEL_ID, SCRIBE_TIMEOUT_MS, elevenLabsKey } from "../config.js";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -68,7 +68,7 @@ transcribeRouter.post(
         method: "POST",
         headers: { "xi-api-key": key },
         body: form,
-        signal: AbortSignal.timeout(5 * 60 * 1000),
+        signal: AbortSignal.timeout(SCRIBE_TIMEOUT_MS),
       });
     } catch {
       throw new ApiError(502, "transcription_unreachable", "Could not reach the transcription service. Check your network and try again.");

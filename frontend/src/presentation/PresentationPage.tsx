@@ -3,7 +3,12 @@ import { ApiRequestError, transcribeAudio, type TranscribeResult } from '../feas
 import { fixtureTranscription } from '../fixtures'
 import type { SetupData } from '../setup/SetupPage'
 import { useRecorder, type RecordingResult } from '../shared/useRecorder'
+import { PERSONA_CARDS } from '../setup/personas'
 import { Btn } from '../shared/Btn'
+import { ensureAccessCode } from '../shared/accessCode'
+import { displayTitle } from '../shared/displayTitle'
+import { useMicOpen, useSessionActivity } from '../shared/sessionActivity'
+import { checkUploadSize } from '../shared/uploadSize'
 import { CAP_WARNING_MS, RECORDING_CAP_MS, buildResult, formatClock, presentationTitle, type PresentationResult } from './transcript'
 
 type Phase =
@@ -24,26 +29,31 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'So
 export function PresentationPage({
   setup,
   fixtureMode,
+  existing,
   onResult,
   onContinue,
+  onBack,
 }: {
   setup: SetupData
   fixtureMode: boolean
+  /** A transcript from an earlier visit to this screen. Read once when the screen opens. */
+  existing: PresentationResult | null
   onResult: (result: PresentationResult | null) => void
   onContinue: () => void
+  onBack: () => void
 }) {
   const recorder = useRecorder()
   const title = presentationTitle(setup.pdf.fileName)
 
-  const [phase, setPhase] = useState<Phase>('ready')
+  const [phase, setPhase] = useState<Phase>(existing ? 'done' : 'ready')
   const [startedAt, setStartedAt] = useState(0)
   const [now, setNow] = useState(0)
-  const [durationMs, setDurationMs] = useState(0)
+  const [durationMs, setDurationMs] = useState(existing?.durationMs ?? 0)
   const [recording, setRecording] = useState<RecordingResult | null>(null)
   const [micReleased, setMicReleased] = useState<boolean | null>(null)
-  const [runFixture, setRunFixture] = useState(false)
+  const [runFixture, setRunFixture] = useState(existing?.fixture ?? false)
   const [message, setMessage] = useState<string | null>(null)
-  const [result, setResult] = useState<PresentationResult | null>(null)
+  const [result, setResult] = useState<PresentationResult | null>(existing)
   const endingRef = useRef(false)
 
   const transcribe = async (rec: RecordingResult | null, recordedMs: number, fixture: boolean) => {
@@ -89,6 +99,8 @@ export function PresentationPage({
   }
 
   const startRecording = async () => {
+    // The demo asks for its access code before the first action that spends credits (fixture runs spend none).
+    if (!fixtureMode && !(await ensureAccessCode())) return
     endingRef.current = false
     setMessage(null)
     setResult(null)
@@ -166,10 +178,19 @@ export function PresentationPage({
     return () => window.clearInterval(id)
   }, [phase])
 
+  // A recording or a transcription in progress is lost if the user leaves, so App asks first. Fixture runs hold nothing live.
+  useSessionActivity(!runFixture && (phase === 'recording' || phase === 'requesting' || phase === 'stopping' || phase === 'transcribing'))
+
+  // The microphone is open from the permission request until it is released, so UI sounds stay silent (see shared/sound.ts).
+  useMicOpen(!runFixture && (phase === 'requesting' || phase === 'recording' || phase === 'stopping'))
+
   const recordingNow = phase === 'recording'
   const elapsed = recordingNow ? now - startedAt : durationMs
   const remaining = RECORDING_CAP_MS - elapsed
   const showCapWarning = recordingNow && remaining <= CAP_WARNING_MS
+  // The recording must fit the upload limit of the Vercel demo. Warn while it grows, and explain after if it is too big to send.
+  const liveSize = recordingNow && !runFixture ? checkUploadSize(recorder.bytes) : null
+  const tooLarge = phase === 'transcribe-error' && recording !== null && checkUploadSize(recording.bytes).level === 'too_large'
   const busy = phase === 'requesting' || phase === 'stopping' || phase === 'transcribing'
 
   const micStatus = (() => {
@@ -189,153 +210,193 @@ export function PresentationPage({
     }
   })()
 
+  const personaCard = PERSONA_CARDS.find((c) => c.id === setup.persona)
+
+  const statusText = recordingNow
+    ? runFixture
+      ? 'Recording (simulated)'
+      : 'Recording'
+    : {
+        ready: 'Not recording yet',
+        requesting: 'Starting…',
+        'mic-error': 'Microphone not available',
+        recording: '',
+        stopping: 'Stopping…',
+        capped: 'Recording stopped at the safety limit',
+        transcribing: 'Transcribing…',
+        'transcribe-error': 'Transcription failed',
+        empty: 'Nothing to transcribe',
+        done: 'Transcript ready',
+      }[phase]
+
   return (
-    <main className="mx-auto max-w-3xl space-y-5 p-6">
-      <header>
-        <p className="text-sm text-slate-500">StageReady · Presentation · audience: {setup.persona}</p>
-        <h1 className="text-3xl font-bold text-slate-900">{title}</h1>
+    <main className="page space-y-6">
+      <header className="space-y-1">
+        <Btn variant="plain" size="sm" onClick={onBack}>
+          ← Back to Setup
+        </Btn>
+        <p className="eyebrow">Silent mode · audience: {personaCard?.name ?? setup.persona}</p>
+        <h1>{displayTitle(title)}</h1>
       </header>
 
-      <section className="space-y-4 rounded-lg border border-slate-300 bg-white p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div aria-live="polite">
+      <div className="stage">
+        {/* ---------- left: the room ---------- */}
+        <div className="space-y-5">
+          <section className="card tilt-none space-y-4" aria-label="The room">
+            <div aria-live="polite" className="flex items-center gap-3">
+              <span className="rec-dot" data-idle={!recordingNow} aria-hidden="true" />
+              <h2 className="text-3xl">{statusText}</h2>
+            </div>
+
             {recordingNow ? (
-              <p className="flex items-center gap-2 text-lg font-bold text-red-600">
-                <span className="inline-block h-3 w-3 rounded-full bg-red-600" aria-hidden="true" />
-                {runFixture ? 'Recording (simulated)' : 'Recording'}
+              <p className="callout">
+                The AI audience is listening silently. Nothing will speak or interrupt you, and pauses will not end the recording. Click <b>End Presentation</b>{' '}
+                when you have finished.
               </p>
             ) : (
-              <p className="text-lg font-semibold text-slate-600">
-                {phase === 'ready' && 'Not recording yet'}
-                {phase === 'requesting' && 'Starting…'}
-                {phase === 'mic-error' && 'Microphone not available'}
-                {phase === 'stopping' && 'Stopping…'}
-                {phase === 'capped' && 'Recording stopped at the safety limit'}
-                {phase === 'transcribing' && 'Transcribing…'}
-                {phase === 'transcribe-error' && 'Transcription failed'}
-                {phase === 'empty' && 'Nothing to transcribe'}
-                {phase === 'done' && 'Transcript ready'}
+              (phase === 'ready' || phase === 'requesting') && (
+                <p className="t-pencil">
+                  {personaCard ? `${personaCard.name}: ${personaCard.focus} ` : ''}
+                  Present out loud as you would on the day. When you click Start recording, the AI audience stays silent until you end the presentation.
+                </p>
+              )
+            )}
+
+            {fixtureMode && (phase === 'ready' || phase === 'requesting') && (
+              <p data-tone="fixture" className="callout">
+                Fixture mode: no microphone is used and the synthetic transcript is shown at the end.
               </p>
             )}
-            <p className="text-sm text-slate-600">Microphone: {micStatus}</p>
-          </div>
-          <p className="font-mono text-4xl tabular-nums text-slate-900" aria-label="Recording time">
-            {formatClock(elapsed)}
-            <span className="ml-2 text-base text-slate-400">/ {formatClock(RECORDING_CAP_MS)}</span>
-          </p>
+
+            {recordingNow && !runFixture && recorder.failure && (
+              <p role="alert" data-tone="error" className="callout font-medium">
+                <b>Recorder problem.</b> {recorder.failure} Click End Presentation to keep what was recorded so far, then record again if needed.
+              </p>
+            )}
+
+            {liveSize && liveSize.level !== 'ok' && (
+              <p role="alert" data-tone="error" className="callout font-medium">
+                <b>Upload size.</b>{' '}
+                {liveSize.level === 'near_limit'
+                  ? liveSize.message
+                  : 'The recording is now over the size the demo can upload, so it cannot be sent for transcription. Nothing stops it automatically. Click End Presentation, then record a shorter talk.'}
+              </p>
+            )}
+
+            {showCapWarning && (
+              <p role="alert" data-tone="error" className="callout font-medium">
+                <b>Safety limit.</b> The recording stops automatically at {formatClock(RECORDING_CAP_MS)}. About {formatClock(Math.max(0, remaining))} left. Finish
+                up and click End Presentation.
+              </p>
+            )}
+
+            {phase === 'mic-error' && (
+              <div role="alert" data-tone="error" className="callout space-y-2">
+                <p>
+                  <b>Microphone problem.</b> {message}
+                </p>
+                <p>If you blocked the microphone, click the camera or lock icon in Chrome's address bar, allow the microphone, then try again.</p>
+                <Btn onClick={() => void startRecording()}>Try again</Btn>
+              </div>
+            )}
+
+            {phase === 'capped' && (
+              <div className="callout space-y-2">
+                <p>The recording reached the 20-minute safety limit and stopped. Your recording is kept. Transcribe it to continue.</p>
+                <Btn onClick={() => void transcribe(recording, durationMs, runFixture)}>Transcribe recording</Btn>
+              </div>
+            )}
+
+            {phase === 'transcribing' && (
+              <p role="status" className="callout">
+                Transcribing… this can take a little while for a long talk.
+              </p>
+            )}
+
+            {phase === 'transcribe-error' && (
+              <div role="alert" data-tone="error" className="callout space-y-2">
+                <p>
+                  <b>{tooLarge ? 'Recording too large to upload.' : 'Transcription failed.'}</b> {message}
+                </p>
+                {recording && !tooLarge && (
+                  <p>
+                    Your recording is still in memory ({(recording.bytes / 1024).toFixed(0)} KB, {formatClock(recording.durationMs)}). Retry uses the same
+                    recording.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {!tooLarge && <Btn onClick={() => void transcribe(recording, durationMs, runFixture)}>Retry</Btn>}
+                  <Btn variant={tooLarge ? 'primary' : 'plain'} onClick={recordAgain}>
+                    Record again
+                  </Btn>
+                </div>
+              </div>
+            )}
+
+            {phase === 'empty' && (
+              <div role="alert" data-tone="error" className="callout space-y-2">
+                <p>{message}</p>
+                <Btn onClick={recordAgain}>Record again</Btn>
+              </div>
+            )}
+          </section>
+
+          {phase === 'done' && result && (
+            <section className="card alt tilt-none space-y-4" aria-label="Transcript">
+              <h2 className="text-3xl">Transcript ready</h2>
+              {result.fixture && (
+                <p data-tone="fixture" className="callout">
+                  Synthetic fixture transcript. Duration and pace use the fixture's {formatClock(result.durationMs)}, not a real recording.
+                </p>
+              )}
+              <dl className="grid grid-cols-3 gap-3 text-center">
+                {[
+                  ['Words', String(result.wordCount)],
+                  ['Duration', formatClock(result.durationMs)],
+                  ['Average pace', result.wordsPerMinute === null ? '—' : `${result.wordsPerMinute} wpm`],
+                ].map(([label, value]) => (
+                  <div key={label} className="card small flat">
+                    <dt className="t-pencil text-xs">{label}</dt>
+                    <dd className="mono text-xl font-semibold">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="max-h-72 overflow-auto whitespace-pre-wrap rounded border-2 border-[var(--ink)] bg-[var(--note)] p-3">{result.transcript}</p>
+              <div className="space-y-1">
+                <Btn size="lg" disabled={result.transcript.trim().length === 0} className="w-full" onClick={onContinue}>
+                  Continue to Q&amp;A
+                </Btn>
+                <p className="t-pencil text-center text-sm">The AI audience will ask questions out loud. You will need your microphone again, and headphones help.</p>
+              </div>
+            </section>
+          )}
         </div>
 
-        {recordingNow && (
-          <p className="rounded bg-slate-100 p-3 text-sm text-slate-700">
-            The AI audience is listening silently. Nothing will speak or interrupt you, and pauses will not end the recording. Click{' '}
-            <b>End Presentation</b> when you have finished.
-          </p>
-        )}
+        {/* ---------- right: the desk ---------- */}
+        <aside className="stage-side" aria-label="Recording controls">
+          <section className="card alt small space-y-3">
+            <p className="mono text-4xl" aria-label="Recording time">
+              {formatClock(elapsed)}
+              <span className="t-pencil ml-2 text-base">/ {formatClock(RECORDING_CAP_MS)}</span>
+            </p>
+            <p className="text-sm">
+              <b>Microphone:</b> <span className="t-pencil">{micStatus}</span>
+            </p>
+          </section>
 
-        {recordingNow && !runFixture && recorder.failure && (
-          <p role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800">
-            {recorder.failure} Click End Presentation to keep what was recorded so far, then record again if needed.
-          </p>
-        )}
-
-        {showCapWarning && (
-          <p role="alert" className="rounded border border-amber-400 bg-amber-50 p-3 text-sm font-medium text-amber-900">
-            Safety limit: the recording stops automatically at {formatClock(RECORDING_CAP_MS)}. About {formatClock(Math.max(0, remaining))} left. Finish
-            up and click End Presentation.
-          </p>
-        )}
-
-        {(phase === 'ready' || phase === 'requesting') && (
-          <div className="space-y-2">
-            <Btn onClick={() => void startRecording()} disabled={busy}>
+          {(phase === 'ready' || phase === 'requesting') && (
+            <Btn size="lg" onClick={() => void startRecording()} disabled={busy}>
               Start recording
             </Btn>
-            {fixtureMode && <p className="text-sm text-purple-800">Fixture mode: no microphone is used and the synthetic transcript is shown at the end.</p>}
-          </div>
-        )}
-
-        {phase === 'mic-error' && (
-          <div role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-            <p>{message}</p>
-            <p>If you blocked the microphone, click the camera or lock icon in Chrome's address bar, allow the microphone, then try again.</p>
-            <Btn onClick={() => void startRecording()}>Try again</Btn>
-          </div>
-        )}
-
-        {recordingNow && (
-          <Btn variant="danger" className="w-full py-3 text-lg" onClick={() => void endPresentation('button')}>
-            End Presentation
-          </Btn>
-        )}
-
-        {phase === 'capped' && (
-          <div className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-            <p>The recording reached the 20-minute safety limit and stopped. Your recording is kept. Transcribe it to continue.</p>
-            <Btn onClick={() => void transcribe(recording, durationMs, runFixture)}>Transcribe recording</Btn>
-          </div>
-        )}
-
-        {phase === 'transcribing' && <p className="rounded bg-amber-50 p-3 text-amber-900">Transcribing… this can take a little while for a long talk.</p>}
-
-        {phase === 'transcribe-error' && (
-          <div role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-            <p>Transcription failed: {message}</p>
-            {recording && (
-              <p>
-                Your recording is still in memory ({(recording.bytes / 1024).toFixed(0)} KB, {formatClock(recording.durationMs)}). Retry uses the same
-                recording.
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Btn onClick={() => void transcribe(recording, durationMs, runFixture)}>Retry</Btn>
-              <Btn variant="plain" onClick={recordAgain}>
-                Record again
-              </Btn>
-            </div>
-          </div>
-        )}
-
-        {phase === 'empty' && (
-          <div role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-            <p>{message}</p>
-            <Btn onClick={recordAgain}>Record again</Btn>
-          </div>
-        )}
-      </section>
-
-      {phase === 'done' && result && (
-        <section className="space-y-3 rounded-lg border border-green-300 bg-white p-5">
-          <h2 className="text-lg font-semibold text-green-800">Transcript ready</h2>
-          {result.fixture && (
-            <p className="rounded bg-purple-50 p-2 text-sm text-purple-900">
-              Synthetic fixture transcript. Duration and pace use the fixture's {formatClock(result.durationMs)}, not a real recording.
-            </p>
           )}
-          <dl className="grid grid-cols-3 gap-3 text-center">
-            <div className="rounded bg-slate-100 p-2">
-              <dt className="text-xs text-slate-500">Words</dt>
-              <dd className="text-xl font-semibold">{result.wordCount}</dd>
-            </div>
-            <div className="rounded bg-slate-100 p-2">
-              <dt className="text-xs text-slate-500">Duration</dt>
-              <dd className="text-xl font-semibold">{formatClock(result.durationMs)}</dd>
-            </div>
-            <div className="rounded bg-slate-100 p-2">
-              <dt className="text-xs text-slate-500">Average pace</dt>
-              <dd className="text-xl font-semibold">{result.wordsPerMinute === null ? '—' : `${result.wordsPerMinute} wpm`}</dd>
-            </div>
-          </dl>
-          <p className="max-h-72 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-slate-800">{result.transcript}</p>
-          <div className="space-y-1">
-            <Btn disabled={result.transcript.trim().length === 0} className="w-full" onClick={onContinue}>
-              Continue to Q&amp;A
+
+          {recordingNow && (
+            <Btn variant="danger" size="lg" onClick={() => void endPresentation('button')}>
+              End Presentation
             </Btn>
-            <p className="text-center text-sm text-slate-500">
-              The AI audience will ask questions out loud. You will need your microphone again, and headphones help.
-            </p>
-          </div>
-        </section>
-      )}
+          )}
+        </aside>
+      </div>
     </main>
   )
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { RECORDER_AUDIO_BITS_PER_SECOND } from './uploadSize'
 
 const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
 
@@ -24,6 +25,8 @@ export function useRecorder() {
   const [elapsedMs, setElapsedMs] = useState(0)
   /** Set when the microphone or recorder fails mid-recording. What was recorded so far is kept. */
   const [failure, setFailure] = useState<string | null>(null)
+  // Bytes recorded so far, for the upload size warning.
+  const [bytes, setBytes] = useState(0)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<Blob[]>([])
@@ -34,6 +37,24 @@ export function useRecorder() {
     const id = window.setInterval(() => setElapsedMs(Date.now() - startedAtRef.current), 250)
     return () => window.clearInterval(id)
   }, [state])
+
+  // If the page is left while recording (for example the user confirms leaving the stage), release the microphone.
+  useEffect(
+    () => () => {
+      const recorder = recorderRef.current
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.ondataavailable = null
+        recorder.onerror = null
+        try {
+          recorder.stop()
+        } catch {
+          // Already stopped.
+        }
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+    },
+    [],
+  )
 
   const start = useCallback(async () => {
     if (typeof MediaRecorder === 'undefined') throw new Error('MediaRecorder is not supported in this browser.')
@@ -47,10 +68,15 @@ export function useRecorder() {
       throw new Error('Could not open the microphone.')
     }
     const mimeType = MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m))
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+    // A low bitrate keeps a 20-minute talk under the 4.5 MB request limit of the Vercel demo (see uploadSize.ts).
+    const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: RECORDER_AUDIO_BITS_PER_SECOND })
     chunksRef.current = []
+    setBytes(0)
     recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunksRef.current.push(e.data)
+      if (e.data.size > 0) {
+        chunksRef.current.push(e.data)
+        setBytes((b) => b + e.data.size)
+      }
     }
     // track.stop() in stop() does not fire 'ended', so this only fires when the device goes away on its own.
     const onLost = (reason: string) => {
@@ -102,5 +128,5 @@ export function useRecorder() {
   /** Reads the live recorder, not React state, so it is correct inside a handler that just called stop(). */
   const isRecording = useCallback(() => recorderRef.current?.state === 'recording', [])
 
-  return { state, elapsedMs, failure, start, stop, isRecording }
+  return { state, elapsedMs, failure, bytes, start, stop, isRecording }
 }

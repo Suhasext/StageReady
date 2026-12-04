@@ -1,3 +1,4 @@
+import type { LiveCoachingPayload } from '../coaching/coachingResult'
 import { request, type Persona, type Slide } from '../feasibility/api'
 import type { QaSource } from '../qa/transcript'
 
@@ -20,11 +21,33 @@ export interface Report {
   improvements: { action: string; why: string }[]
   qaFeedback: { question: string; answerSummary: string; assessment: string }[]
   summary: string
+  /** Live coaching sessions only. Not scored and not part of overallScore. */
+  liveCoaching?: LiveCoachingSection
+}
+
+export type CoachingChange = 'improved' | 'no_change' | 'worse' | 'not_enough_data'
+
+export interface LiveCoachingSection {
+  summary: string
+  flagged: string[]
+  paceAfterFeedback: { change: CoachingChange; note: string }
+  clarityAfterFeedback: { change: CoachingChange; note: string }
+  evidence: string[]
 }
 
 export interface EvaluateResponse {
   report: Report
-  meta: { fixture: boolean; model: string; attempts: number; qaSource: QaSource }
+  /** busyRetries: how often Gemini was busy and the backend waited and retried. Only known once the report has arrived. */
+  meta: {
+    fixture: boolean
+    model: string
+    attempts: number
+    busyRetries?: number
+    qaSource: QaSource
+    liveCoaching?: boolean
+    /** Sizes, token counts and timings of this run. Counts only, never content. */
+    diagnostics?: unknown
+  }
 }
 
 export interface EvaluateRequest {
@@ -38,6 +61,8 @@ export interface EvaluateRequest {
   qaSource: QaSource
   /** Synthetic session: the backend validates the fixture report instead of calling Gemini. */
   fixture: boolean
+  /** Live coaching sessions only. Left out for Silent mode, so its request is unchanged. */
+  liveCoaching?: LiveCoachingPayload
 }
 
 export const evaluateSession = (body: EvaluateRequest) =>

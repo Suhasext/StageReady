@@ -7,6 +7,10 @@ import { formatClock, type PresentationResult } from '../presentation/transcript
 import { PERSONA_CARDS } from '../setup/personas'
 import type { SetupData } from '../setup/SetupPage'
 import { Btn } from '../shared/Btn'
+import { ensureAccessCode } from '../shared/accessCode'
+import { displayTitle } from '../shared/displayTitle'
+import { useMicOpen, useSessionActivity } from '../shared/sessionActivity'
+import { Waveform } from '../shared/Waveform'
 import { classifyKnown, fromApiError, fromMicError, fromSdkMessage, MAX_DURATION_CONTEXT, MAX_DURATION_MESSAGE, type QaError } from './errors'
 import { HISTORY_POLL_MS, pollHistory } from './history'
 import type { SdkHandlers } from './handlers'
@@ -30,21 +34,13 @@ const FIXTURE_CHARS_PER_SEC = 14
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-function Pill({ tone, children }: { tone: 'grey' | 'amber' | 'green' | 'red'; children: React.ReactNode }) {
-  const tones = {
-    grey: 'bg-slate-200 text-slate-800',
-    amber: 'bg-amber-100 text-amber-900',
-    green: 'bg-green-100 text-green-800',
-    red: 'bg-red-100 text-red-800',
-  }
-  return <span className={`rounded px-2 py-0.5 text-sm font-semibold ${tones[tone]}`}>{children}</span>
-}
-
 function ErrorBox({ error, children }: { error: QaError; children?: React.ReactNode }) {
   return (
-    <div role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-      <p>{error.message}</p>
-      <p className="text-xs text-red-700">
+    <div role="alert" data-tone="error" className="callout space-y-2">
+      <p>
+        <b>Something went wrong.</b> {error.message}
+      </p>
+      <p className="text-xs">
         Error code: <code>{error.code}</code>
         {error.detail ? ` · ${error.detail}` : ''}
       </p>
@@ -52,14 +48,15 @@ function ErrorBox({ error, children }: { error: QaError; children?: React.ReactN
     </div>
   )
 }
-
 export function QaScreen({
   setup,
   presentation,
   fixtureMode,
   handlersRef,
+  existing,
   onResult,
   onGenerateReport,
+  onBack,
 }: {
   setup: SetupData
   presentation: PresentationResult
@@ -67,24 +64,27 @@ export function QaScreen({
   handlersRef: MutableRefObject<SdkHandlers>
   onResult: (result: QaResult | null) => void
   onGenerateReport: () => void
+  onBack: () => void
+  /** A finished Q&A from an earlier visit to this screen. Read once when the screen opens. */
+  existing: QaResult | null
 }) {
   const { startSession, endSession, getInputVolume } = useConversationControls()
   const { isSpeaking } = useConversationMode()
 
-  const [phase, setPhaseState] = useState<Phase>('ready')
+  const [phase, setPhaseState] = useState<Phase>(existing ? 'done' : 'ready')
   const [error, setError] = useState<QaError | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [liveTurns, setLiveTurns] = useState<LiveTurn[]>([])
   const [connectedAt, setConnectedAt] = useState(0)
   const [now, setNow] = useState(0)
-  const [durationMs, setDurationMs] = useState(0)
-  const [result, setResult] = useState<QaResult | null>(null)
-  const [runFixture, setRunFixture] = useState(false)
+  const [durationMs, setDurationMs] = useState(existing?.durationMs ?? 0)
+  const [result, setResult] = useState<QaResult | null>(existing)
+  const [runFixture, setRunFixture] = useState(existing?.fixture ?? false)
   const [fixtureSpeaking, setFixtureSpeaking] = useState(false)
   const [inputLevel, setInputLevel] = useState(0)
 
   // Mirrors of state that the SDK callbacks and timers read, so they never see a stale value.
-  const phaseRef = useRef<Phase>('ready')
+  const phaseRef = useRef<Phase>(existing ? 'done' : 'ready')
   const runActiveRef = useRef(false)
   const runFixtureRef = useRef(false)
   const finishedRef = useRef(false)
@@ -265,6 +265,8 @@ export function QaScreen({
   }
 
   const handleDisconnect = (details: { reason: 'error' | 'agent' | 'user'; message?: string; closeReason?: string; contextType?: string }) => {
+    // The provider ends the session when this screen unmounts (the user left). Nothing more to do then.
+    if (!mountedRef.current) return
     if (finishedRef.current || failedRef.current) return
     const text = [details.message, details.closeReason].filter(Boolean).join(' ')
     if (phaseRef.current === 'connecting' || phaseRef.current === 'requesting') {
@@ -342,6 +344,12 @@ export function QaScreen({
     if (fixture) {
       go('connecting')
       replayFixture()
+      return
+    }
+
+    // The demo asks for its access code before the first action that spends credits.
+    if (!(await ensureAccessCode())) {
+      runActiveRef.current = false
       return
     }
 
@@ -443,6 +451,12 @@ export function QaScreen({
   const elapsed = phase === 'live' ? Math.max(0, now - connectedAt) : durationMs
   const persona = PERSONA_CARDS.find((c) => c.id === setup.persona)
 
+  // A live voice session (or one starting) is dropped if the user leaves, so App asks first. Fixture replays hold nothing live.
+  useSessionActivity(!runFixture && (phase === 'live' || phase === 'preflight' || phase === 'requesting' || phase === 'connecting'))
+
+  // The microphone is open for the voice session, so UI sounds stay silent. Fixture replays use no microphone.
+  useMicOpen(!runFixture && (phase === 'live' || phase === 'preflight' || phase === 'requesting' || phase === 'connecting'))
+
   const connection = (() => {
     switch (phase) {
       case 'live':
@@ -485,89 +499,117 @@ export function QaScreen({
   const canRetryStart = phase === 'start-error' || phase === 'mic-error'
   const fallbackAvailable = phase === 'finalize-error' && liveTurns.length > 0 && error?.code !== 'qa_empty'
 
+  const panelState: 'speaking' | 'listening' | 'thinking' | 'idle' =
+    phase === 'live'
+      ? waitingForGreeting
+        ? 'thinking'
+        : speaking
+          ? 'speaking'
+          : 'listening'
+      : phase === 'preflight' || phase === 'requesting' || phase === 'connecting' || phase === 'finalizing'
+        ? 'thinking'
+        : 'idle'
+  const PANEL_LABEL = { speaking: 'AI Speaking', listening: 'Listening', thinking: 'Thinking', idle: phase === 'done' ? 'Q&A finished' : 'Ready' }
+
   return (
-    <main className="mx-auto max-w-3xl space-y-5 p-6">
-      <header className="space-y-2">
-        <p className="text-sm text-slate-500">StageReady · Q&amp;A · {presentation.title}</p>
-        <h1 className="text-3xl font-bold text-slate-900">Questions from your audience</h1>
-        {persona && (
-          <p className="rounded bg-indigo-50 p-3 text-indigo-900">
-            <b>Your audience: {persona.name}.</b> {persona.focus}
-          </p>
-        )}
+    <main className="page max-w-3xl space-y-6">
+      <header className="space-y-1">
+        <Btn variant="plain" size="sm" onClick={onBack}>
+          ← Back to Stage
+        </Btn>
+        <p className="eyebrow">Q&amp;A · {displayTitle(presentation.title)}</p>
+        <h1>Questions from your audience</h1>
       </header>
 
       {usingFixture && (
-        <p className="rounded border-2 border-purple-400 bg-purple-50 p-3 text-sm text-purple-900">
+        <p data-tone="fixture" className="callout">
           <b>Fixture mode.</b> A synthetic Q&amp;A is replayed from <code>/fixtures</code>. ElevenLabs is not called, no microphone is used and no credits are
           spent.
         </p>
       )}
 
       {phase !== 'done' && (
-        <p className="rounded border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900">
+        <p className="callout">
           <b>Use headphones.</b> Without them the microphone can pick up the AI's voice and the AI may answer itself or get interrupted.
         </p>
       )}
 
-      <section className="space-y-4 rounded-lg border border-slate-300 bg-white p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1 text-sm text-slate-700">
-            <p>
-              Connection: <Pill tone={connection.tone}>{connection.text}</Pill>
-            </p>
-            <p>Microphone: {micStatus}</p>
-            {phase === 'live' && !usingFixture && (
-              <div className="flex items-center gap-2" aria-label="Microphone level">
-                <span>Level</span>
-                <span className="inline-block h-2 w-32 overflow-hidden rounded bg-slate-200">
-                  <span className="block h-full bg-green-500" style={{ width: `${Math.min(100, Math.round(inputLevel * 100))}%` }} />
-                </span>
-              </div>
-            )}
+      {/* ---------- the AI panelist ---------- */}
+      <section className="card alt tilt-none space-y-5" aria-label="AI panelist" style={{ ['--tilt' as string]: '0.4deg' }}>
+        <div className="flex flex-wrap items-center gap-5">
+          <span className="score-circle sm" aria-hidden="true">
+            <span className="hand text-4xl leading-none">{persona?.name.charAt(0) ?? 'A'}</span>
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="eyebrow">Your audience</p>
+            <h2 className="text-3xl">{persona?.name ?? setup.persona}</h2>
+            {persona && <p className="t-pencil text-sm">{persona.focus}</p>}
           </div>
-          <p className="font-mono text-4xl tabular-nums text-slate-900" aria-label="Q&A time">
+          <p className="mono text-4xl" aria-label="Q&A time">
             {formatClock(elapsed)}
           </p>
         </div>
 
-        {phase === 'live' && (
-          <div aria-live="polite">
-            {waitingForGreeting ? (
-              <p className="rounded-lg bg-slate-100 p-4 text-center text-lg font-semibold text-slate-700">Waiting for the AI's greeting…</p>
-            ) : speaking ? (
-              <p className="rounded-lg bg-amber-100 p-4 text-center text-xl font-bold text-amber-900">The AI is speaking. Listen.</p>
-            ) : (
-              <p className="rounded-lg bg-green-100 p-4 text-center text-xl font-bold text-green-900">Your turn. Answer out loud.</p>
-            )}
-            <p className="mt-2 text-sm text-slate-600">
-              The AI greets you first. Reply to the greeting, then it asks its first question. When it says the Q&amp;A is finished, click End Q&amp;A.
-            </p>
-          </div>
-        )}
+        <div aria-live="polite" className="space-y-2 text-center" data-testid="voice-state" data-state={panelState}>
+          <p className="badge mx-auto" data-tone={panelState === 'idle' ? undefined : 'live'}>
+            {PANEL_LABEL[panelState]}
+          </p>
+          <Waveform active={panelState === 'speaking'} />
+          {phase === 'live' && (
+            <>
+              {waitingForGreeting ? (
+                <p className="hand text-2xl">Waiting for the AI's greeting…</p>
+              ) : speaking ? (
+                <p className="hand text-2xl">The AI is speaking. Listen.</p>
+              ) : (
+                <p className="hand text-2xl">Your turn. Answer out loud.</p>
+              )}
+              <p className="t-pencil text-sm">
+                The AI greets you first. Reply to the greeting, then it asks its first question. When it says the Q&amp;A is finished, click End Q&amp;A.
+              </p>
+            </>
+          )}
+        </div>
+
+        <div className="space-y-1 text-sm">
+          <p className="flex flex-wrap items-center gap-2">
+            <b>Connection:</b> <span className="badge" data-tone={connection.tone === 'green' ? 'live' : undefined}>{connection.text}</span>
+          </p>
+          <p>
+            <b>Microphone:</b> <span className="t-pencil">{micStatus}</span>
+          </p>
+          {phase === 'live' && !usingFixture && (
+            <div className="flex items-center gap-2" aria-label="Microphone level">
+              <span>Level</span>
+              <span className="meter w-32">
+                <span style={{ width: `${Math.min(100, Math.round(inputLevel * 100))}%` }} />
+              </span>
+            </div>
+          )}
+        </div>
 
         {notice && phase !== 'done' && (
-          <p role="status" className="rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
+          <p role="status" className="callout">
             {notice}
           </p>
         )}
 
         {phase === 'ready' && (
           <div className="space-y-2">
-            <p className="text-sm text-slate-600">
+            <p className="t-pencil text-sm">
               The AI audience has your {setup.pdf.pageCount} slides, your description and your transcript ({presentation.wordCount} words,{' '}
               {formatClock(presentation.durationMs)}
               {presentation.wordsPerMinute !== null ? `, ${presentation.wordsPerMinute} wpm` : ''}).
             </p>
-            <Btn onClick={() => void start()}>Start Q&amp;A</Btn>
-            {!fixtureMode && (
-              <p className="text-sm text-slate-500">This starts a live voice session with ElevenLabs, which uses call minutes from your plan.</p>
-            )}
+            <Btn size="lg" onClick={() => void start()}>
+              Start Q&amp;A
+            </Btn>
+            {!fixtureMode && <p className="t-pencil text-sm">This starts a live voice session with ElevenLabs, which uses call minutes from your plan.</p>}
           </div>
         )}
 
         {(phase === 'preflight' || phase === 'requesting' || phase === 'connecting') && (
-          <p className="rounded bg-amber-50 p-3 text-amber-900">
+          <p role="status" className="callout">
             {phase === 'preflight' && 'Checking microphone permission…'}
             {phase === 'requesting' && 'Preparing your audience…'}
             {phase === 'connecting' && (usingFixture ? 'Connecting (simulated)…' : 'Connecting the voice session…')}
@@ -575,7 +617,7 @@ export function QaScreen({
         )}
 
         {phase === 'live' && (
-          <Btn variant="danger" className="w-full py-3 text-lg" onClick={endQa}>
+          <Btn variant="danger" size="lg" className="w-full" onClick={endQa}>
             End Q&amp;A
           </Btn>
         )}
@@ -587,7 +629,7 @@ export function QaScreen({
         )}
 
         {phase === 'finalizing' && (
-          <p className="rounded bg-amber-50 p-3 text-amber-900">
+          <p role="status" className="callout">
             Finalizing transcript… ElevenLabs needs a few seconds to prepare the final transcript. This waits up to 30 seconds.
           </p>
         )}
@@ -608,71 +650,78 @@ export function QaScreen({
         )}
       </section>
 
+      {/* ---------- live transcript log (collapsible) ---------- */}
       {phase !== 'done' && (liveTurns.length > 0 || phase === 'live') && (
-        <section className="space-y-2 rounded-lg border border-slate-300 bg-white p-5">
-          <h2 className="text-lg font-semibold text-slate-800">Live conversation</h2>
-          <p className="text-xs text-slate-500">Shown as it happens. The final transcript replaces this once the call is finalized.</p>
-          <ul className="max-h-80 space-y-2 overflow-auto">
-            {liveTurns.length === 0 && <li className="text-slate-500">Nothing said yet.</li>}
+        <details open className="card tilt-none">
+          <summary className="hand cursor-pointer text-2xl">Live conversation</summary>
+          <p className="t-pencil mt-1 text-xs">Shown as it happens. The final transcript replaces this once the call is finalized.</p>
+          <ul className="mt-2 max-h-80 space-y-2 overflow-auto">
+            {liveTurns.length === 0 && <li className="t-pencil">Nothing said yet.</li>}
             {liveTurns.map((t) => (
-              <li key={t.id} className={t.role === 'agent' ? 'text-slate-900' : 'text-indigo-900'}>
+              <li key={t.id} className={t.role === 'agent' ? '' : 't-rust'}>
                 <b>{t.role === 'agent' ? 'AI audience' : 'You'}:</b> {t.text}
               </li>
             ))}
           </ul>
           <div ref={listEndRef} />
-        </section>
+        </details>
       )}
 
+      {/* ---------- finished ---------- */}
       {phase === 'done' && result && (
-        <section className="space-y-3 rounded-lg border border-green-300 bg-white p-5">
-          <h2 className="text-lg font-semibold text-green-800">Q&amp;A complete</h2>
+        <section className="card tilt-none space-y-4" aria-label="Q&A complete">
+          <h2 className="text-3xl">Q&amp;A complete</h2>
           {result.source === 'sdk-fallback' && (
-            <p role="status" className="rounded border border-amber-400 bg-amber-50 p-2 text-sm text-amber-900">
-              Lower accuracy: this is the live transcript, not the final ElevenLabs transcript. Lines may be duplicated or missing, and interrupted lines are not
-              marked.
+            <p role="status" className="callout">
+              <b>Lower accuracy.</b> This is the live transcript, not the final ElevenLabs transcript. Lines may be duplicated or missing, and interrupted lines are
+              not marked.
             </p>
           )}
           {result.source === 'fixture' && (
-            <p className="rounded bg-purple-50 p-2 text-sm text-purple-900">Synthetic fixture transcript. It verifies nothing about the real voice session.</p>
+            <p data-tone="fixture" className="callout">
+              Synthetic fixture transcript. It verifies nothing about the real voice session.
+            </p>
           )}
           {result.endedBy === 'disconnect' && (
-            <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+            <p className="callout">
               The call ended before you clicked End Q&amp;A (the connection was lost or a time limit was reached). This is what was said up to that point.
             </p>
           )}
           <dl className="grid grid-cols-3 gap-3 text-center">
-            <div className="rounded bg-slate-100 p-2">
-              <dt className="text-xs text-slate-500">Turns</dt>
-              <dd className="text-xl font-semibold">{result.turnCount}</dd>
-              <dd className="text-xs text-slate-500">
+            <div className="card small alt flat">
+              <dt className="t-pencil text-xs">Turns</dt>
+              <dd className="mono text-xl font-semibold">{result.turnCount}</dd>
+              <dd className="t-pencil text-xs">
                 {result.presenterTurns} you, {result.audienceTurns} AI
               </dd>
             </div>
-            <div className="rounded bg-slate-100 p-2">
-              <dt className="text-xs text-slate-500">Duration</dt>
-              <dd className="text-xl font-semibold">{formatClock(result.durationMs)}</dd>
+            <div className="card small alt flat">
+              <dt className="t-pencil text-xs">Duration</dt>
+              <dd className="mono text-xl font-semibold">{formatClock(result.durationMs)}</dd>
             </div>
-            <div className="rounded bg-slate-100 p-2">
-              <dt className="text-xs text-slate-500">Transcript source</dt>
+            <div className="card small alt flat">
+              <dt className="t-pencil text-xs">Transcript source</dt>
               <dd className="text-sm font-semibold">
                 {result.source === 'history' ? 'ElevenLabs history' : result.source === 'fixture' ? 'Fixture' : 'Live (fallback)'}
               </dd>
             </div>
           </dl>
-          <ul className="max-h-80 space-y-2 overflow-auto rounded bg-slate-50 p-3">
-            {result.turns.map((t, i) => (
-              <li key={i} className={t.role === 'agent' ? 'text-slate-900' : 'text-indigo-900'}>
-                <b>{speakerLabel(t.role) === 'Audience' ? 'AI audience' : 'You'}:</b> {t.text}
-                {t.interrupted && <span className="ml-1 text-xs text-slate-500">(interrupted)</span>}
-              </li>
-            ))}
-          </ul>
+          <details open>
+            <summary className="hand cursor-pointer text-2xl">Transcript</summary>
+            <ul className="mt-2 max-h-80 space-y-2 overflow-auto rounded border-2 border-[var(--ink)] bg-[var(--note)] p-3">
+              {result.turns.map((t, i) => (
+                <li key={i} className={t.role === 'agent' ? '' : 't-rust'}>
+                  <b>{speakerLabel(t.role) === 'Audience' ? 'AI audience' : 'You'}:</b> {t.text}
+                  {t.interrupted && <span className="t-pencil ml-1 text-xs">(interrupted)</span>}
+                </li>
+              ))}
+            </ul>
+          </details>
           <div className="space-y-1">
-            <Btn className="w-full" onClick={onGenerateReport}>
+            <Btn size="lg" className="w-full" onClick={onGenerateReport}>
               Generate report
             </Btn>
-            <p className="text-center text-sm text-slate-500">
+            <p className="t-pencil text-center text-sm">
               {result.fixture ? 'Fixture mode: the synthetic sample report is shown and Gemini is not called.' : 'Sends your slides and both transcripts to Gemini.'}
             </p>
           </div>

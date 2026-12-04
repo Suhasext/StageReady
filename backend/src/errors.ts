@@ -7,6 +7,8 @@ export class ApiError extends Error {
     public readonly code: string,
     message: string,
     public readonly detail?: string,
+    /** Counts and timings only, never content (see reportDiagnostics.ts). Sent to the page so the owner can paste it back. */
+    public readonly diagnostics?: unknown,
   ) {
     super(message);
   }
@@ -15,7 +17,12 @@ export class ApiError extends Error {
 export function errorHandler(err: unknown, _req: Request, res: ExpressResponse, _next: NextFunction): void {
   if (err instanceof ApiError) {
     res.status(err.status).json({
-      error: { code: err.code, message: err.message, ...(err.detail ? { detail: redact(err.detail).slice(0, 400) } : {}) },
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.detail ? { detail: redact(err.detail).slice(0, 400) } : {}),
+        ...(err.diagnostics !== undefined ? { diagnostics: err.diagnostics } : {}),
+      },
     });
     return;
   }
