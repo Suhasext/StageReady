@@ -14,14 +14,19 @@ export function QaPage({
   setup,
   presentation,
   fixtureMode,
+  existing,
   onResult,
   onGenerateReport,
+  onBack,
 }: {
   setup: SetupData
   presentation: PresentationResult
   fixtureMode: boolean
   onResult: (result: QaResult | null) => void
   onGenerateReport: () => void
+  onBack: () => void
+  /** A finished Q&A from an earlier visit to this screen. Read once when the screen opens. */
+  existing: QaResult | null
 }) {
   const handlersRef = useRef<SdkHandlers>(NO_HANDLERS)
   return (
@@ -38,6 +43,8 @@ export function QaPage({
         handlersRef={handlersRef}
         onResult={onResult}
         onGenerateReport={onGenerateReport}
+        onBack={onBack}
+        existing={existing}
       />
     </ConversationProvider>
   )

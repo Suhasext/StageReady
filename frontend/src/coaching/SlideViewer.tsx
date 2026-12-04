@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import { loadPdfjs, type PdfResult } from '../setup/pdf'
 import { Btn } from '../shared/Btn'
+import { playPaperFlip } from '../shared/sound'
 
 type DocState = { status: 'loading' } | { status: 'ready'; doc: PDFDocumentProxy } | { status: 'error' }
 
 /** Shown in place of a drawn page. The extracted text is the only content of a fixture slide. */
 function SlideText({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap rounded border border-slate-200 bg-slate-50 p-6 text-lg text-slate-900">{text || '(This slide has no extractable text.)'}</p>
+  return <p className="card tilt-none whitespace-pre-wrap text-lg">{text || '(This slide has no extractable text.)'}</p>
 }
 
 /**
@@ -93,7 +94,10 @@ export function SlideViewer({ pdf, index, onIndexChange }: { pdf: PdfResult; ind
 
   const go = (delta: number) => {
     const next = Math.min(pageCount - 1, Math.max(0, index + delta))
-    if (next !== index) onIndexChange(next)
+    if (next !== index) {
+      playPaperFlip()
+      onIndexChange(next)
+    }
   }
 
   // Arrow keys move through the slides, unless the user is typing.
@@ -103,7 +107,10 @@ export function SlideViewer({ pdf, index, onIndexChange }: { pdf: PdfResult; ind
       const target = e.target
       if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
       const next = e.key === 'ArrowRight' ? Math.min(pageCount - 1, index + 1) : e.key === 'ArrowLeft' ? Math.max(0, index - 1) : index
-      if (next !== index) onIndexChange(next)
+      if (next !== index) {
+        playPaperFlip()
+        onIndexChange(next)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -115,40 +122,40 @@ export function SlideViewer({ pdf, index, onIndexChange }: { pdf: PdfResult; ind
   const showText = textOnly || drawFailed
 
   return (
-    <section aria-label="Slides" className="space-y-3">
-      <div ref={frameRef} className="mx-auto w-full max-w-4xl">
+    <section aria-label="Slides" className="space-y-4">
+      <div ref={frameRef} className="w-full">
         {showText ? (
           <SlideText text={slide?.text ?? ''} />
         ) : (
-          <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded border border-slate-300 bg-white shadow-sm">
+          <div className="card tilt-none relative mx-auto w-fit max-w-full overflow-hidden !p-2">
             <canvas ref={canvasRef} aria-label={`Slide ${index + 1} of ${pageCount}`} className="block max-w-full" />
-            {docState.status === 'loading' && <p className="p-6 text-slate-600">Loading your slides…</p>}
+            {docState.status === 'loading' && <p className="t-pencil p-6">Loading your slides…</p>}
           </div>
         )}
       </div>
 
       {textOnly && (
-        <p role="status" className="mx-auto max-w-4xl rounded border border-purple-300 bg-purple-50 p-2 text-sm text-purple-900">
+        <p role="status" data-tone="fixture" className="callout">
           The synthetic sample slides have no rendered pages, because there is no PDF behind them. The slide text is shown instead.
         </p>
       )}
       {drawFailed && !textOnly && (
-        <p role="alert" className="mx-auto max-w-4xl rounded border border-red-300 bg-red-50 p-2 text-sm text-red-800">
+        <p role="alert" data-tone="error" className="callout">
           {docState.status === 'error'
             ? 'Your PDF could not be drawn in the browser. The slide text is shown instead. You can go back and use Silent mode, or try the file again.'
             : `Slide ${index + 1} could not be drawn. Its text is shown instead. You can go back and use Silent mode, or try the file again.`}
         </p>
       )}
 
-      <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
-        <Btn variant="plain" onClick={() => go(-1)} disabled={index === 0}>
-          Previous
+      <div className="flex items-center justify-between gap-3">
+        <Btn variant="plain" quiet onClick={() => go(-1)} disabled={index === 0} aria-label="Previous slide">
+          <span aria-hidden="true">←</span> Previous
         </Btn>
-        <p aria-live="polite" className="font-medium text-slate-800">
+        <p aria-live="polite" className="hand text-2xl">
           Slide {index + 1} of {pageCount}
         </p>
-        <Btn variant="plain" onClick={() => go(1)} disabled={index >= pageCount - 1}>
-          Next
+        <Btn variant="plain" quiet onClick={() => go(1)} disabled={index >= pageCount - 1} aria-label="Next slide">
+          Next <span aria-hidden="true">→</span>
         </Btn>
       </div>
     </section>

@@ -8,6 +8,9 @@ export const PORT = Number(process.env.PORT) || 5000;
 export const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 
 export const ELEVENLABS_API_BASE = "https://api.elevenlabs.io";
+
+/** How long the backend waits for Scribe. Below the 300 s Vercel Hobby limit, so a slow transcription ends with our own clear error, not a platform 504. */
+export const SCRIBE_TIMEOUT_MS = 240_000;
 export const SCRIBE_MODEL_ID = "scribe_v2";
 
 export function elevenLabsKey(): string | undefined {

@@ -27,10 +27,10 @@ export function SimulationPanel({ api, onReset }: { api: CoachingSessionApi; onR
   const stats = slide === null ? null : slideStats(session.tracker, slide, clockMs)
 
   return (
-    <section aria-label="Simulation" className="mx-auto max-w-4xl space-y-4 rounded-lg border-2 border-dashed border-purple-400 bg-purple-50 p-4">
+    <section aria-label="Simulation" className="card tilt-none space-y-4 !border-dashed">
       <header className="space-y-1">
-        <h2 className="text-lg font-semibold text-purple-900">SIMULATION (fixture mode)</h2>
-        <p className="text-sm text-purple-900">
+        <h2 className="text-2xl">Simulation (fixture mode)</h2>
+        <p className="t-pencil text-sm">
           Simulated speech and a simulated clock drive the real coaching code. Comments come from a fixed fixture, not Gemini. There is no microphone, no audio and no
           service call. Use the real Next and Previous above to change slides.
         </p>
@@ -59,36 +59,36 @@ export function SimulationPanel({ api, onReset }: { api: CoachingSessionApi; onR
 
       <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-5">
         <div>
-          <dt className="text-slate-600">Simulated clock</dt>
-          <dd className="font-mono">{formatClock(clockMs)}</dd>
+          <dt className="t-pencil">Simulated clock</dt>
+          <dd className="mono">{formatClock(clockMs)}</dd>
         </div>
         <div>
-          <dt className="text-slate-600">Slide</dt>
-          <dd className="font-mono">{slide ?? '-'}</dd>
+          <dt className="t-pencil">Slide</dt>
+          <dd className="mono">{slide ?? '-'}</dd>
         </div>
         <div>
-          <dt className="text-slate-600">Time on slide</dt>
-          <dd className="font-mono">{stats ? `${(stats.dwellMs / 1000).toFixed(1)} s` : '-'}</dd>
+          <dt className="t-pencil">Time on slide</dt>
+          <dd className="mono">{stats ? `${(stats.dwellMs / 1000).toFixed(1)} s` : '-'}</dd>
         </div>
         <div>
-          <dt className="text-slate-600">Words / pace</dt>
-          <dd className="font-mono">{stats ? `${stats.words} / ${stats.wpm === null ? '-' : `${Math.round(stats.wpm)} wpm`}` : '-'}</dd>
+          <dt className="t-pencil">Words / pace</dt>
+          <dd className="mono">{stats ? `${stats.words} / ${stats.wpm === null ? '-' : `${Math.round(stats.wpm)} wpm`}` : '-'}</dd>
         </div>
         <div>
-          <dt className="text-slate-600">Feedback given</dt>
-          <dd className="font-mono">{stats ? (stats.feedbackGiven ? 'yes' : 'no') : '-'}</dd>
+          <dt className="t-pencil">Feedback given</dt>
+          <dd className="mono">{stats ? (stats.feedbackGiven ? 'yes' : 'no') : '-'}</dd>
         </div>
       </dl>
 
       <div>
-        <p className="text-xs font-semibold uppercase text-slate-500">Decision log (newest first)</p>
+        <p className="text-sm font-semibold">Decision log (newest first)</p>
         {session.decisions.length === 0 ? (
-          <p className="text-sm text-slate-600">Empty.</p>
+          <p className="t-pencil text-sm">Empty.</p>
         ) : (
           <ol data-testid="decision-log" className="max-h-56 space-y-1 overflow-auto text-sm">
             {session.decisions.map((e) => (
-              <li key={e.id} className={e.decision.coach ? 'text-emerald-900' : 'text-slate-700'}>
-                <span className="font-mono text-xs text-slate-500">
+              <li key={e.id} className={e.decision.coach ? 'font-semibold' : 't-pencil'}>
+                <span className="mono t-pencil text-xs">
                   {formatClock(e.atMs)} {e.trigger}:
                 </span>{' '}
                 {e.text}
@@ -98,7 +98,7 @@ export function SimulationPanel({ api, onReset }: { api: CoachingSessionApi; onR
         )}
       </div>
 
-      <p className="text-xs text-slate-600">
+      <p className="t-pencil text-xs">
         Rules in force: at least {MIN_WORDS_PER_SLIDE} words, at least {MIN_SLIDE_DWELL_SECONDS} s on the slide, {COACHING_COOLDOWN_SECONDS} s cooldown, fast above{' '}
         {PACE_TOO_FAST_WPM} wpm, slow below {PACE_TOO_SLOW_WPM} wpm, no repeat automatic feedback for a covered slide.
       </p>

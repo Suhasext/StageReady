@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { fixtureTranscription } from '../fixtures'
-import { buildResult, presentationTitle, type PresentationResult } from '../presentation/transcript'
+import { buildResult, formatClock, presentationTitle, type PresentationResult } from '../presentation/transcript'
 import type { SetupData } from '../setup/SetupPage'
 import { Btn } from '../shared/Btn'
+import { displayTitle } from '../shared/displayTitle'
 import { CoachingEndedView } from './CoachingEndedView'
 import { CoachingPanel } from './CoachingPanel'
 import { buildCoachingPresentation, type CoachingResult } from './coachingResult'
@@ -14,6 +15,8 @@ import { useCoachingSession } from './useCoachingSession'
 interface PageProps {
   setup: SetupData
   fixtureMode: boolean
+  /** The result of an earlier visit to this screen, if the session already finished. Read once when the screen opens. */
+  existing: { presentation: PresentationResult; coaching: CoachingResult } | null
   onBack: () => void
   onResult: (presentation: PresentationResult, coaching: CoachingResult) => void
   onContinue: () => void
@@ -26,11 +29,24 @@ interface PageProps {
 export function CoachingPresentationPage(props: PageProps) {
   // The mode is fixed when the page opens. Switching it mid-presentation would drop a live recording.
   const [fixtureAtOpen] = useState(props.fixtureMode)
+  const [existing] = useState(props.existing)
   const changed = props.fixtureMode !== fixtureAtOpen
+  // Coming back to a finished session shows its summary again, not a fresh start.
+  if (existing) {
+    return (
+      <CoachingEndedView
+        title={presentationTitle(props.setup.pdf.fileName)}
+        presentation={existing.presentation}
+        coaching={existing.coaching}
+        onContinue={props.onContinue}
+        onBack={props.onBack}
+      />
+    )
+  }
   return (
     <>
       {changed && (
-        <p role="status" className="mx-auto mt-4 max-w-5xl rounded border border-slate-300 bg-slate-50 p-2 text-sm text-slate-700">
+        <p role="status" className="callout mx-auto mt-4 max-w-5xl">
           Fixture mode was switched {props.fixtureMode ? 'on' : 'off'}. This page keeps the mode it opened with, so a recording is never dropped. Go back to setup to use
           the new mode.
         </p>
@@ -70,44 +86,57 @@ function FixtureCoachingView({ setup, onBack, onResult, onContinue }: PageProps)
         coaching={ended.coaching}
         note={ended.droppedPending ? 'One comment was still being prepared when you ended, so it was dropped.' : undefined}
         onContinue={onContinue}
+        onBack={onBack}
       />
     )
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-6">
+    <main className="page space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-indigo-700">Live coaching</p>
-          <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
+        <div className="space-y-1">
+          <p className="eyebrow">Live coaching</p>
+          <h1>{displayTitle(title)}</h1>
         </div>
-        <Btn variant="plain" onClick={onBack}>
-          Back to setup
+        <Btn variant="plain" size="sm" onClick={onBack}>
+          ← Back to Setup
         </Btn>
       </header>
 
-      <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-        Fixture mode: nothing is recorded and nothing is spoken. Speech comes from the simulation panel below, and the comments are fixed fixture text. Your PDF
-        stays in this browser tab.
+      <p data-tone="fixture" className="callout">
+        <b>Fixture mode.</b> Nothing is recorded and nothing is spoken. Speech comes from the simulation panel below, and the comments are fixed fixture text. Your
+        PDF stays in this browser tab.
       </p>
 
-      <SlideViewer pdf={setup.pdf} index={index} onIndexChange={changeSlide} />
+      <div className="stage">
+        <div className="space-y-6">
+          <SlideViewer pdf={setup.pdf} index={index} onIndexChange={changeSlide} />
+          <SimulationPanel api={api} onReset={() => api.reset(index + 1)} />
+        </div>
 
-      <CoachingPanel
-        option={session.option}
-        onOption={api.setOption}
-        onCoachMe={api.coachMe}
-        coachMeDisabled={session.pending}
-        status={session.pending ? 'The coach is thinking…' : latest ? latest.text : 'No coaching yet. Move through your slides, or click Coach me on this slide.'}
-        comments={session.comments}
-      />
+        <aside className="stage-side" aria-label="Timer and coach">
+          <section className="card alt small space-y-2">
+            <p className="mono text-4xl" aria-label="Simulated time">
+              {formatClock(api.clockMs)}
+            </p>
+            <p className="text-sm">
+              <b>Microphone:</b> <span className="t-pencil">Not used (fixture mode)</span>
+            </p>
+          </section>
 
-      <SimulationPanel api={api} onReset={() => api.reset(index + 1)} />
+          <CoachingPanel
+            option={session.option}
+            onOption={api.setOption}
+            onCoachMe={api.coachMe}
+            coachMeDisabled={session.pending}
+            status={session.pending ? 'The coach is thinking…' : latest ? latest.text : 'No coaching yet. Move through your slides, or click Coach me on this slide.'}
+            comments={session.comments}
+          />
 
-      <div className="mx-auto max-w-4xl">
-        <Btn variant="danger" className="w-full py-3 text-lg" onClick={endPresentation}>
-          End Presentation
-        </Btn>
+          <Btn variant="danger" size="lg" onClick={endPresentation}>
+            End Presentation
+          </Btn>
+        </aside>
       </div>
     </main>
   )

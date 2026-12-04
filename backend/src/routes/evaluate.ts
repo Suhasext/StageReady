@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { Router } from "express";
 import { geminiKey, geminiModel } from "../config.js";
 import { ApiError } from "../errors.js";
@@ -7,13 +6,15 @@ import { PERSONAS, type Persona } from "../personas.js";
 import { parseLiveCoaching } from "../liveCoachingReport.js";
 import { MalformedReportError, generateReport, reportJsonSchemaFor, type EvaluationInput, type Generate } from "../report.js";
 import { LIMITS, optionalString, parseSlides } from "../validate.js";
+import fixtureCoachingReport from "../fixtures/report-output-coaching.json" with { type: "json" };
+import fixtureReport from "../fixtures/report-output.json" with { type: "json" };
 
 const GEMINI_TIMEOUT_MS = 60_000;
 const QA_SOURCES = ["history", "sdk-fallback", "fixture"] as const;
-/** Synthetic Gemini output used in fixture mode. Same folder as the other fixtures; same depth from src/ and dist/. */
-const FIXTURE_REPORT_URL = new URL("../../../fixtures/report-output.json", import.meta.url);
-/** The same, for a Live coaching session: it has the liveCoaching section. */
-const FIXTURE_COACHING_REPORT_URL = new URL("../../../fixtures/report-output-coaching.json", import.meta.url);
+/**
+ * Synthetic Gemini output used in fixture mode, imported (bundled) rather than read from disk at run time, because a Vercel function
+ * deployed from the backend folder cannot see /fixtures. src/fixtures/*.json are copies of /fixtures/report-output*.json, and a test keeps them equal.
+ */
 
 function requiredTranscript(value: unknown, field: string, code: string, message: string): string {
   const text = optionalString(value, field, LIMITS.transcript);
@@ -50,11 +51,9 @@ export function parseEvaluationBody(body: Record<string, unknown>): EvaluationIn
 }
 
 const fixtureGenerate =
-  (url: URL): Generate =>
-  async () => {
-    const file = JSON.parse(readFileSync(url, "utf8")) as { output: unknown };
-    return JSON.stringify(file.output);
-  };
+  (file: { output: unknown }): Generate =>
+  async () =>
+    JSON.stringify(file.output);
 
 /** Kept for existing imports. The mapping now lives in gemini.ts. */
 export { geminiError };
@@ -84,7 +83,7 @@ evaluateRouter.post("/evaluate", async (req, res) => {
   let busyRetries = 0;
   try {
     const generate = fixture
-      ? fixtureGenerate(input.liveCoaching ? FIXTURE_COACHING_REPORT_URL : FIXTURE_REPORT_URL)
+      ? fixtureGenerate(input.liveCoaching ? fixtureCoachingReport : fixtureReport)
       : withUnavailableRetry(geminiGenerate(key as string, reportJsonSchemaFor(input), GEMINI_TIMEOUT_MS), undefined, undefined, () => {
           busyRetries += 1;
         });

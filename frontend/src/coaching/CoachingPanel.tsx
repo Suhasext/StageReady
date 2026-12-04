@@ -46,37 +46,41 @@ export function CoachingPanel({
   comments: CoachingLogEntry[]
 }) {
   return (
-    <section aria-label="Coaching" className="mx-auto max-w-4xl space-y-3 rounded-lg border border-slate-300 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="radiogroup" aria-label="Coaching option" className="flex flex-wrap gap-4 text-sm">
+    <section aria-label="Coaching" className="card tilt-none space-y-4">
+      <h2 className="text-2xl">Coach's margin notes</h2>
+
+      <fieldset className="space-y-1 border-0 p-0">
+        <legend className="mb-1 text-sm font-semibold">When should the coach speak?</legend>
+        <div role="radiogroup" aria-label="Coaching option" className="space-y-1 text-sm">
           {OPTIONS.map((o) => (
-            <label key={o.id} className="flex items-center gap-2">
-              <input type="radio" name="coaching-option" checked={option === o.id} onChange={() => onOption(o.id)} />
+            <label key={o.id} className="flex cursor-pointer items-center gap-2">
+              <input type="radio" name="coaching-option" className="accent-[var(--rust)]" checked={option === o.id} onChange={() => onOption(o.id)} />
               {o.label}
             </label>
           ))}
         </div>
-        <Btn onClick={onCoachMe} disabled={coachMeDisabled}>
-          Coach me on this slide
-        </Btn>
-      </div>
+      </fieldset>
 
-      <p aria-live="polite" data-testid="coach-status" className="text-sm text-slate-700">
+      <Btn onClick={onCoachMe} disabled={coachMeDisabled} className="w-full">
+        Coach me on this slide
+      </Btn>
+
+      <p aria-live="polite" data-testid="coach-status" className="callout">
         {status}
       </p>
 
       <div>
-        <h2 className="text-sm font-semibold text-slate-800">Coaching comments</h2>
+        <h3 className="mb-2 text-sm font-semibold">Coaching comments</h3>
         {comments.length === 0 ? (
-          <p className="text-sm text-slate-600">None yet.</p>
+          <p className="t-pencil text-sm">None yet.</p>
         ) : (
-          <ol data-testid="coaching-log" className="space-y-2">
+          <ol data-testid="coaching-log" className="stack max-h-[28rem] space-y-4 overflow-auto px-1 pb-2 pt-3">
             {comments.map((c) => (
-              <li key={c.id} className={`rounded border p-2 text-sm ${c.error ? 'border-red-300 bg-red-50' : c.speak ? 'border-indigo-200 bg-indigo-50' : 'border-slate-200 bg-slate-50'}`}>
-                <p className="text-xs font-semibold text-slate-600">
+              <li key={c.id} className="sticky" data-tone={c.error ? 'error' : undefined}>
+                <p className="note-meta font-semibold">
                   Slide {c.slide} · {REASON_LABEL[c.reason]} · {formatClock(c.atMs)} · {SOURCE_LABEL[c.source]} · {VOICE_LABEL[c.voice]}
                 </p>
-                <p className="text-slate-900">
+                <p className="note-text">
                   {c.error ? `No comment for this slide (the coach could not be reached): ${c.error}` : c.speak ? c.comment : 'The coach had nothing to add for this slide, so it stays silent.'}
                 </p>
               </li>

@@ -1,17 +1,28 @@
+import { playSquishThock } from './sound'
+
+/**
+ * A squishy clay button. The look and the press physics live in theme.css (`.btn`). A click plays the squish thock,
+ * and the ink-tick burst comes from the document-level listener in inkBurst.ts. A disabled button gets neither.
+ * `quiet` skips the thock for controls that have their own sound, such as the slide buttons.
+ */
 export function Btn({
   variant = 'primary',
+  size = 'md',
+  quiet = false,
+  onClick,
+  className,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'danger' | 'plain' }) {
-  const styles = {
-    primary: 'bg-indigo-600 text-white hover:bg-indigo-700',
-    danger: 'bg-rose-600 text-white hover:bg-rose-700',
-    plain: 'border border-slate-400 text-slate-800 hover:bg-slate-100',
-  }
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'danger' | 'plain'; size?: 'sm' | 'md' | 'lg'; quiet?: boolean }) {
+  const sizeClass = size === 'lg' ? 'btn-lg' : size === 'sm' ? 'btn-sm' : ''
   return (
     <button
       type="button"
       {...props}
-      className={`rounded-lg px-4 py-2 font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${styles[variant]} ${props.className ?? ''}`}
+      onClick={(e) => {
+        if (!quiet) playSquishThock()
+        onClick?.(e)
+      }}
+      className={`btn btn-${variant} ${sizeClass} ${className ?? ''}`}
     />
   )
 }

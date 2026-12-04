@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { formatClock, presentationTitle, type PresentationResult } from '../presentation/transcript'
 import type { SetupData } from '../setup/SetupPage'
 import { Btn } from '../shared/Btn'
+import { ensureAccessCode } from '../shared/accessCode'
+import { displayTitle } from '../shared/displayTitle'
+import { useMicOpen, useSessionActivity } from '../shared/sessionActivity'
 import { CoachingEndedView } from './CoachingEndedView'
 import { CoachingPanel } from './CoachingPanel'
 import type { CoachingResult } from './coachingResult'
@@ -46,9 +49,13 @@ export function LiveCoachingView({ setup, onBack, onResult, onContinue }: Props)
   const phase = live.phase
   const presenting = phase === 'presenting'
   const busy = phase === 'starting' || phase === 'stopping' || phase === 'transcribing'
+  // The microphone and live transcript are open, so App asks before the user leaves.
+  useSessionActivity(presenting || busy)
+  // The microphone is open while starting, presenting and stopping, so UI sounds stay silent.
+  useMicOpen(phase === 'starting' || presenting || phase === 'stopping')
 
   if (phase === 'ready' && live.presentation && live.coaching) {
-    return <CoachingEndedView title={title} presentation={live.presentation} coaching={live.coaching} onContinue={onContinue} />
+    return <CoachingEndedView title={title} presentation={live.presentation} coaching={live.coaching} onContinue={onContinue} onBack={onBack} />
   }
 
   const changeSlide = (next: number) => {
@@ -76,106 +83,146 @@ export function LiveCoachingView({ setup, onBack, onResult, onContinue }: Props)
           ? 'Speak, move through your slides, or click Coach me on this slide.'
           : 'Coaching starts when you click Start presenting.'
 
+  const micStatus = presenting ? 'On, recording' : phase === 'starting' ? 'Starting…' : phase === 'stopping' ? 'Stopping…' : 'Off'
+
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-6">
+    <main className="page space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-indigo-700">Live coaching</p>
-          <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
+        <div className="space-y-1">
+          <p className="eyebrow">Live coaching</p>
+          <h1>{displayTitle(title)}</h1>
         </div>
-        <Btn variant="plain" onClick={onBack} disabled={presenting || busy}>
-          Back to setup
+        <Btn variant="plain" size="sm" onClick={onBack}>
+          ← Back to Setup
         </Btn>
       </header>
 
       {(phase === 'idle' || phase === 'failed') && (
-        <section className="space-y-3 rounded-lg border-2 border-amber-500 bg-amber-50 p-4" aria-label="Before you start">
-          <p className="text-sm text-amber-900">
+        <section className="card alt tilt-none space-y-3" aria-label="Before you start">
+          <h2 className="text-2xl">Before you start</h2>
+          <p className="text-sm">
             Start presenting turns on your microphone. Your voice is recorded for the Q&amp;A and the report, and transcribed live so the coach can comment. The
             coach speaks short comments aloud. This uses ElevenLabs and Gemini credits. Nothing is saved to disk.
           </p>
-          <label className="flex items-center gap-2 text-sm font-semibold text-amber-900">
-            <input type="checkbox" checked={headphones} onChange={(e) => setHeadphones(e.target.checked)} />
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" className="accent-[var(--rust)]" checked={headphones} onChange={(e) => setHeadphones(e.target.checked)} />
             I am wearing headphones
           </label>
           {!headphones && (
-            <p data-testid="headphones-warning" className="text-sm text-amber-900">
+            <p data-testid="headphones-warning" className="callout">
               Please wear headphones. Without them the microphone may pick up the coach&apos;s voice. Words heard while the coach speaks are not counted, but this
               has not been tested.
             </p>
           )}
           {phase === 'failed' && live.startError && (
-            <p role="alert" className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-800">
-              {START_ERROR_TEXT[live.startError.code]}
-              {live.startError.detail ? <span className="block text-xs text-red-700">Details: {live.startError.detail}</span> : null}
+            <p role="alert" data-tone="error" className="callout">
+              <b>Could not start.</b> {START_ERROR_TEXT[live.startError.code]}
+              {live.startError.detail ? <span className="block text-xs">Details: {live.startError.detail}</span> : null}
             </p>
           )}
-          <Btn className="bg-amber-600 hover:bg-amber-700" onClick={() => actions.start(index + 1)}>
+          <Btn size="lg" onClick={() => void ensureAccessCode().then((ok) => ok && actions.start(index + 1))}>
             Start presenting
           </Btn>
         </section>
       )}
 
       {phase === 'starting' && (
-        <p role="status" className="rounded bg-amber-50 p-3 text-amber-900">
+        <p role="status" className="callout">
           Starting: opening the microphone and the live transcript…
         </p>
       )}
 
-      {presenting && (
-        <div role="status" data-testid="live-status" className="flex flex-wrap items-center justify-between gap-3 rounded border border-rose-300 bg-rose-50 p-3">
-          <p className="font-semibold text-rose-900">
-            ● Presenting · {formatClock(live.elapsedMs)} <span className="font-normal text-rose-800">(limit {formatClock(live.capMs)})</span>
-          </p>
-          <p className="text-sm text-rose-900">{coachState}</p>
-        </div>
-      )}
-
       {live.notices.map((n) => (
-        <p key={n.id} role="alert" className="rounded border border-amber-400 bg-amber-50 p-2 text-sm text-amber-900">
-          {NOTICE_TEXT[n.code]}
-          {n.detail ? <span className="block text-xs text-amber-800">Details: {n.detail}</span> : null}
+        <p key={n.id} role="alert" data-tone="error" className="callout">
+          <b>Notice.</b> {NOTICE_TEXT[n.code]}
+          {n.detail ? <span className="block text-xs">Details: {n.detail}</span> : null}
         </p>
       ))}
 
-      <SlideViewer pdf={setup.pdf} index={index} onIndexChange={changeSlide} />
+      <div className="stage">
+        <SlideViewer pdf={setup.pdf} index={index} onIndexChange={changeSlide} />
 
-      <CoachingPanel
-        option={coach.option}
-        onOption={actions.setOption}
-        onCoachMe={actions.coachMe}
-        coachMeDisabled={!presenting || coach.preparing || coach.speaking || live.liveStatus === 'down'}
-        status={status}
-        comments={coach.comments}
-      />
+        <aside className="stage-side" aria-label="Timer and coach">
+          <section className="card alt small space-y-2">
+            {presenting ? (
+              <div role="status" data-testid="live-status" className="space-y-1">
+                <p className="flex items-center gap-2 font-semibold">
+                  <span className="rec-dot" aria-hidden="true" />
+                  Presenting
+                </p>
+                <p className="mono text-4xl" aria-label="Recording time">
+                  {formatClock(live.elapsedMs)}
+                  <span className="t-pencil ml-2 text-base">/ {formatClock(live.capMs)}</span>
+                </p>
+                <p className="text-sm">{coachState}</p>
+              </div>
+            ) : (
+              <p className="mono text-4xl" aria-label="Recording time">
+                {formatClock(live.elapsedMs)}
+                <span className="t-pencil ml-2 text-base">/ {formatClock(live.capMs)}</span>
+              </p>
+            )}
+            <p className="text-sm">
+              <b>Microphone:</b> <span className="t-pencil">{micStatus}</span>
+            </p>
+          </section>
 
-      {presenting && (
-        <div className="mx-auto max-w-4xl space-y-1">
-          <Btn variant="danger" className="w-full py-3 text-lg" onClick={actions.end}>
-            End Presentation
-          </Btn>
-          <p className="text-center text-xs text-slate-500">
-            Live words counted for slides: {live.liveWords}. Words ignored while the coach spoke: {live.echoWords}. Silence never ends the presentation.
-          </p>
-        </div>
+          <CoachingPanel
+            option={coach.option}
+            onOption={actions.setOption}
+            onCoachMe={actions.coachMe}
+            coachMeDisabled={!presenting || coach.preparing || coach.speaking || live.liveStatus === 'down'}
+            status={status}
+            comments={coach.comments}
+          />
+
+          {presenting && (
+            <div className="space-y-2">
+              <Btn variant="danger" size="lg" className="w-full" onClick={actions.end}>
+                End Presentation
+              </Btn>
+              <p className="t-pencil text-center text-xs">
+                Live words counted for slides: {live.liveWords}. Words ignored while the coach spoke: {live.echoWords}. Silence never ends the presentation.
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {phase === 'stopping' && (
+        <p role="status" className="callout">
+          Ending: finishing the live transcript and the recording…
+        </p>
+      )}
+      {phase === 'transcribing' && (
+        <p role="status" className="callout">
+          Transcribing your recording…
+        </p>
       )}
 
-      {phase === 'stopping' && <p role="status" className="rounded bg-amber-50 p-3 text-amber-900">Ending: finishing the live transcript and the recording…</p>}
-      {phase === 'transcribing' && <p role="status" className="rounded bg-amber-50 p-3 text-amber-900">Transcribing your recording…</p>}
-
       {phase === 'capped' && (
-        <section role="alert" className="space-y-2 rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900">
+        <section role="alert" className="callout space-y-2">
           <p>The recording is kept. Transcribe it to continue to the Q&amp;A.</p>
           <Btn onClick={actions.retryTranscribe}>Transcribe recording</Btn>
         </section>
       )}
 
       {phase === 'transcribe-error' && (
-        <section role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-          <p>The recording could not be transcribed. Your recording is kept in this tab, so you can retry.</p>
-          {live.transcribeError && <p className="text-xs">{live.transcribeError.message}</p>}
+        <section role="alert" data-tone="error" className="callout space-y-2">
+          {live.transcribeError?.code === 'recording_too_large' ? (
+            <p>
+              <b>Recording too large to upload.</b> {live.transcribeError.message}
+            </p>
+          ) : (
+            <>
+              <p>
+                <b>Transcription failed.</b> The recording could not be transcribed. Your recording is kept in this tab, so you can retry.
+              </p>
+              {live.transcribeError && <p className="text-xs">{live.transcribeError.message}</p>}
+            </>
+          )}
           <div className="flex gap-2">
-            <Btn onClick={actions.retryTranscribe}>Retry</Btn>
+            {live.transcribeError?.code !== 'recording_too_large' && <Btn onClick={actions.retryTranscribe}>Retry</Btn>}
             <Btn variant="plain" onClick={actions.startOver}>
               Discard and start again
             </Btn>
@@ -184,7 +231,7 @@ export function LiveCoachingView({ setup, onBack, onResult, onContinue }: Props)
       )}
 
       {phase === 'empty' && (
-        <section role="alert" className="space-y-2 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+        <section role="alert" data-tone="error" className="callout space-y-2">
           <p>No speech was found in the recording. Check that the right microphone is selected, then start again.</p>
           <Btn onClick={actions.startOver}>Start again</Btn>
         </section>

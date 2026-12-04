@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { ApiRequestError, request, transcribeAudio, type TranscribeResult } from '../../feasibility/api'
+import { accessHeaders } from '../../shared/accessCode'
 import { PdfError, extractPdf, type PdfResult } from '../../setup/pdf'
 import { Btn } from '../../shared/Btn'
 import { COACHING_SESSION_CAP_SECONDS, FEEDBACK_MAX_WORDS, PACE_TOO_FAST_WPM, PACE_TOO_SLOW_WPM, SPIKE_MAX_LIVE_SECONDS, SPIKE_TEST_LINE } from '../coachingConfig'
@@ -141,7 +142,7 @@ export default function CoachLab({ fixtureMode }: { fixtureMode: boolean }) {
     try {
       const res = await fetch('/api/coach/speak', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...accessHeaders() },
         body: JSON.stringify({ text: SPIKE_TEST_LINE, maxFeedbackWords: FEEDBACK_MAX_WORDS }),
       })
       const tHeaders = performance.now()

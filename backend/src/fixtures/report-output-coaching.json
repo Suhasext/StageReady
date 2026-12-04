@@ -1,0 +1,99 @@
+{
+  "_synthetic": "SYNTHETIC FIXTURE. The Live coaching version of report-output.json: the same report, with presentation evidence limited to the first ten words of the fixture transcript, and a liveCoaching section. Not real Gemini output. The backend validates it like a real response.",
+  "output": {
+    "categories": {
+      "content": {
+        "score": 7,
+        "feedback": "You covered the problem, the hardware, the anomaly rule, the pilot result and the limitations in a short talk. The 18 percent overnight waste figure is stated but you do not say how it was measured, which weakens the case built on it.",
+        "evidence": [
+          "today I will present CampusWatt"
+        ]
+      },
+      "clarity": {
+        "score": 7,
+        "feedback": "The problem statement is clear and concrete. The anomaly rule is precise, but terms such as standard deviation and MQTT are used without a one-line explanation.",
+        "evidence": [
+          "our low-cost energy"
+        ]
+      },
+      "audienceReadiness": {
+        "score": 6,
+        "feedback": "The cost per room and the plan to scale are useful for this audience. The talk does not say what the audience should conclude or decide, and the pilot evidence is presented with more certainty than a twelve-room pilot supports.",
+        "evidence": [
+          "Hello everyone"
+        ]
+      },
+      "qaPerformance": {
+        "score": 6,
+        "feedback": "You answered every question directly and admitted what you do not know yet, which is a strength. Your answer on the 18 percent figure was vague until the audience pushed for the sample size.",
+        "evidence": [
+          "Um, I think it was about five rooms for two weeks.",
+          "We don't know for sure yet. That is why the next step has a control group."
+        ]
+      }
+    },
+    "strengths": [
+      "A clear, concrete problem statement in the opening.",
+      "You named the limitations yourself instead of waiting to be asked.",
+      "You were honest in the Q&A about what the pilot cannot show."
+    ],
+    "weaknesses": [
+      "The 18 percent overnight waste figure has no stated method or sample size in the presentation.",
+      "The pilot result is presented as caused by the dashboards, without ruling out other explanations.",
+      "Technical terms are used without explanation."
+    ],
+    "improvements": [
+      {
+        "action": "Add one sentence on how the 18 percent figure was measured: how many rooms, over how many nights.",
+        "why": "The audience asked this first, and your answer revealed a much smaller sample than the claim suggests."
+      },
+      {
+        "action": "Say what the first month of data looks like for a new room, before the 30-day average exists.",
+        "why": "The anomaly rule depends on that average, and the question about it was only partly answered."
+      },
+      {
+        "action": "Present the 11 percent drop as a pilot observation and mention the planned control group in the same sentence.",
+        "why": "It shows you already know the result could have other causes."
+      }
+    ],
+    "qaFeedback": [
+      {
+        "question": "How did you arrive at the 18 percent overnight waste figure?",
+        "answerSummary": "Night-time readings were compared with daytime readings from a few rooms.",
+        "assessment": "Direct but vague. The method and sample size only came out after a follow-up."
+      },
+      {
+        "question": "How many rooms, and over how many nights?",
+        "answerSummary": "About five rooms for two weeks.",
+        "assessment": "Honest, but it confirms the figure rests on a small sample."
+      },
+      {
+        "question": "What happens in a room's first month, before it has a 30-day average?",
+        "answerSummary": "The readings available so far were used, so the first weeks were less reliable.",
+        "assessment": "Acknowledges the gap but gives no plan for handling it."
+      },
+      {
+        "question": "How do you know the dashboards caused the 11 percent drop, rather than exams or the weather?",
+        "answerSummary": "You do not know yet, which is why the next step has a control group.",
+        "assessment": "A strong answer: it admits the limitation and points to the right next step."
+      }
+    ],
+    "summary": "A clear, well-structured short presentation of a practical project. The main weakness is evidence: the headline numbers rest on small samples that the talk does not mention. In the Q&A you were honest about limitations, and naming the sample sizes up front would make the presentation much stronger.",
+    "liveCoaching": {
+      "summary": "The live coach commented on the slides where the measured pace or the explanation stood out. This synthetic section does not describe a real presentation; it shows where a real summary would appear.",
+      "flagged": [
+        "Pace on the slides where the coach gave a pace comment.",
+        "Whether a term on the slide was explained for this audience."
+      ],
+      "paceAfterFeedback": {
+        "change": "not_enough_data",
+        "note": "A synthetic fixture cannot show a real change in pace. A real report compares the per-slide pace before and after each pace comment."
+      },
+      "clarityAfterFeedback": {
+        "change": "not_enough_data",
+        "note": "A synthetic fixture cannot show a real change in clarity. A real report compares the explanations before and after each clarity comment."
+      },
+      "evidence": []
+    }
+  }
+}

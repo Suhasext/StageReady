@@ -1,5 +1,6 @@
 import { FEEDBACK_MAX_WORDS } from '../coachingConfig'
 import type { VoiceOutcome } from '../coachingSession'
+import { accessHeaders } from '../../shared/accessCode'
 
 // Plays one coaching comment: POST /api/coach/speak (ElevenLabs text to speech on the backend) and an <audio> element.
 // The MP3 is held as an object URL only while it plays. Uses credits, so it runs only after the guardrails say to coach.
@@ -29,7 +30,7 @@ export class SpeechPlayer {
     try {
       const res = await fetch('/api/coach/speak', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...accessHeaders() },
         body: JSON.stringify({ text, maxFeedbackWords: FEEDBACK_MAX_WORDS }),
       })
       if (!this.finish) return

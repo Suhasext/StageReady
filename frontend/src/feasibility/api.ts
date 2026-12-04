@@ -1,3 +1,6 @@
+import { accessHeaders, forgetAccessCode } from '../shared/accessCode.ts'
+import { checkUploadSize } from '../shared/uploadSize.ts'
+
 export interface Slide {
   page: number
   text: string
@@ -20,7 +23,10 @@ export class ApiRequestError extends Error {
 
 export interface Health {
   status: string
-  configured: { elevenLabsKey: boolean; elevenLabsAgentId: boolean; geminiKey: boolean }
+  /** True when the backend wants the demo access code (Vercel demo). */
+  accessCodeRequired?: boolean
+  /** Only present for a caller the backend trusts (no code set, or the right code sent). */
+  configured?: { elevenLabsKey: boolean; elevenLabsAgentId: boolean; geminiKey: boolean }
 }
 
 export interface ScribeWord {
@@ -73,8 +79,11 @@ export interface ConversationHistory {
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
+  // The demo access code, when one was entered, goes on every API call. It is never logged.
+  const headers = new Headers(init?.headers)
+  for (const [name, value] of Object.entries(accessHeaders())) headers.set(name, value)
   try {
-    res = await fetch(path, init)
+    res = await fetch(path, { ...init, headers })
   } catch {
     throw new ApiRequestError('Cannot reach the backend. Is it running (npm run dev in /backend)?', 'backend_unreachable', null)
   }
@@ -90,6 +99,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // keep the generic message
     }
+    // A code the backend no longer accepts is forgotten, so the next credit-spending action asks for it again.
+    if (code === 'access_code_invalid' || code === 'access_code_required') forgetAccessCode()
     throw new ApiRequestError(message, code, res.status)
   }
   return (await res.json()) as T
@@ -98,6 +109,9 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const getHealth = () => request<Health>('/api/health')
 
 export function transcribeAudio(blob: Blob): Promise<TranscribeResult> {
+  // Vercel rejects a request body over 4.5 MB. Check first, so the recording stays in memory and the user gets a clear message.
+  const size = checkUploadSize(blob.size)
+  if (size.level === 'too_large') return Promise.reject(new ApiRequestError(size.message, 'recording_too_large', null))
   const form = new FormData()
   form.append('audio', blob, 'presentation')
   return request<TranscribeResult>('/api/transcribe', { method: 'POST', body: form })

@@ -1,10 +1,10 @@
 # StageReady — Product Requirements Document (PRD)
 
-**Version:** 2.0  
-**Status:** v1 flow ready for implementation. Milestone 2 closed as partially verified (see README). Live coaching mode (FR-09 to FR-13) is approved in scope. Milestone 8 research is done and Design B is approved (Scribe Realtime, Gemini, text to speech). Milestone 9 builds it in steps  
+**Version:** 2.1  
+**Status:** v1 flow ready for implementation. Milestone 2 closed as partially verified (see README). Live coaching mode (FR-09 to FR-13) is approved in scope. Milestone 8 research is done and Design B is approved (Scribe Realtime, Gemini, text to speech). Milestone 9 builds it in steps. A Vercel deployment for a demo is approved (v2.1) with a shared demo access code, a lower recorder bitrate and hidden lab pages, for the demo only; the plan and deploy guide are in the README and nothing is deployed yet  
 **Product type:** Voice-first AI presentation simulator  
 **Target:** Hackathon MVP  
-**Primary platform:** Web application (local demo)
+**Primary platform:** Web application (local demo; a Vercel demo deployment is approved in v2.1)
 
 ---
 
@@ -509,6 +509,7 @@ No database credentials are needed for V1.
 
 - Never expose secret API keys in frontend code.
 - Never commit `.env` files.
+- For the approved Vercel demo, set API keys only as environment variables in the Vercel dashboard (Secret type). Never commit the `.vercel` folder or files made by `vercel env pull`, and never give a key a `VITE_` prefix.
 - Provide a `.env.example` containing empty placeholders.
 - Add `.env` to `.gitignore`.
 - Use backend routes for secret-dependent operations.
@@ -633,7 +634,7 @@ The following must NOT be implemented unless explicitly approved:
 - User profiles.
 - Database integration.
 - Persistent session history.
-- Public deployment.
+- Public or production deployment. (v2.1: a Vercel deployment for a demo is approved. It must not make credit-spending routes open to strangers. In the demo, credit-spending routes require a shared demo access code (approved for the Vercel demo only). Storing audio in a storage service, or any hosting other than the two Vercel projects, still needs separate approval. See the README section "Vercel deployment plan".)
 - Real-time AI interruption during presentations in Silent mode. (v2.0: allowed in Live coaching mode only, as defined in FR-11 and FR-12.)
 - Live coaching while the user speaks in Silent mode. (v2.0: allowed in Live coaching mode only. Coaching still never starts mid-sentence.)
 - Continuous delivery analytics.
@@ -777,7 +778,7 @@ Follow these rules throughout development:
 
 1. Read this PRD before implementing any feature.
 2. Do not invent product features or expand the scope.
-3. Do not introduce authentication, databases, or deployment infrastructure.
+3. Do not introduce authentication or databases. Deployment infrastructure is limited to the approved Vercel demo (Vercel project settings, `vercel.json`, and environment variables set in the Vercel dashboard). Do not add any other hosting, containers, or CI/CD without approval.
 4. Do not substitute text-based Q&A for the required voice interaction.
 5. Do not allow the AI to interrupt the presentation in Silent mode. In Live coaching mode the AI may speak only as defined in FR-11 and FR-12.
 6. Do not end a presentation automatically based on silence, in any mode.
@@ -805,6 +806,13 @@ Every major product and technical decision should support that experience:
 
 ---
 
+## Appendix: Revision Notes (v2.1)
+
+- Section 10: a Vercel deployment for a demo is approved and replaces "public deployment" as out of scope. Production or public hosting beyond the approved demo is still out of scope.
+- Section 13, rule 3: deployment infrastructure is limited to the approved Vercel demo. Authentication and databases remain forbidden.
+- Approved for the Vercel demo only (product owner decisions D1 to D8): a shared demo access code (`DEMO_ACCESS_CODE`) required on every route that spends credits or reveals configuration, and entered once in the UI; no accounts, profiles or database. A lower recorder bitrate (`audioBitsPerSecond`) so a recording stays under Vercel's 4.5 MB request limit, with the 20-minute cap in FR-04 kept if the measured size fits (see the README for the measured sizes); if a recording would still exceed the limit it is kept in memory and the user is told. The lab pages (`/lab` and `/coach-lab`) are hidden in the deployed build. One Vercel WAF rate-limit rule, started in Log mode (documented, not built). Two Vercel projects (backend and frontend) on the Hobby plan, with a public link protected by the access code.
+- These approvals do not apply outside the Vercel demo. Local development behaves as before: with no access code set, nothing asks for one. Still not approved: storing audio in any storage service (for example Vercel Blob), any hosting besides the two Vercel projects, and any change to the 20-minute value in FR-04 other than what the measured size requires.
+- The audit, the Vercel limits that were checked, the local-development dependencies and the preview test steps are in the README section "Vercel deployment plan". Nothing has been deployed.
 ## Appendix: Revision Notes (v2.0)
 
 - Added a second, selectable presentation mode, **Live coaching** (FR-09 to FR-13). Silent mode stays the default and is unchanged. Scope change approved by the product owner.

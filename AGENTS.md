@@ -8,6 +8,7 @@ Instructions for coding agents working in this repository.
 - If this file and the PRD conflict, the PRD wins. Tell the user about the conflict.
 - Follow the milestone order in PRD Section 11. Milestone 2 (voice feasibility) was closed as partially verified by the product owner; its findings are in the README. Later milestones proceed in order.
 - PRD v2.0 adds the Live coaching mode (FR-09 to FR-13). The product owner approved Design B for the coach: Scribe Realtime, Gemini and ElevenLabs text to speech. The coach is one-way spoken feedback and is not an ElevenLabs agent session. Build it in the Milestone 9 step order. Step 3 (live spike) needs the user's approval before it runs.
+- PRD v2.1: a Vercel deployment for a demo is approved, replacing "public deployment" as out of scope. The audit and plan are in the README section "Vercel deployment plan". The product owner has answered the decisions (access code, lower recorder bitrate, hidden lab pages, rate limit in Log mode, two projects, Hobby). Build step 7 prepares the deployment but does not deploy.
 
 ## What this project is
 
@@ -18,7 +19,7 @@ There are two presentation modes, chosen on the Setup page:
 - **Silent** (default): the AI stays silent while the user presents. This is the original flow and must keep working exactly as it does.
 - **Live coaching**: the user presents through their own PDF slides and the AI gives short spoken coaching feedback after slides, under the guardrails in PRD FR-11 and FR-12. The Q&A and report still follow.
 
-This is a two-person hackathon MVP for a local demo. Simple and working beats clever and complete.
+This is a two-person hackathon MVP for a demo. It runs locally, and a Vercel demo deployment is approved (see below). Simple and working beats clever and complete.
 
 **Priority rule:** a working end-to-end flow (upload, present, voice Q&A, report) matters more than extra features or visual polish.
 
@@ -38,7 +39,7 @@ This is a two-person hackathon MVP for a local demo. Simple and working beats cl
 
 ## Repository layout
 
-Keep this layout unless the user approves a change.
+Keep this layout unless the user approves a change. The approved Vercel demo may add `vercel.json` and `.vercelignore` files under `/frontend` and `/backend` once the plan is approved.
 
 ```
 /frontend        React + Vite app
@@ -72,7 +73,7 @@ Run the type-check, lint and build for any project you changed before finishing 
 ## Non-negotiable rules
 
 1. Do not invent product features or expand scope. Anything in PRD Section 10 (Out of Scope) is forbidden unless the user explicitly approves it. Live coaching (PRD v2.0) is approved only as written in FR-09 to FR-13.
-2. Do not add authentication, user profiles, a database, persistent history, or deployment infrastructure.
+2. Do not add authentication, user profiles, a database, or persistent history. Deployment: a Vercel deployment for a demo is approved (see "Vercel demo deployment" below). Do not add any other hosting or deployment infrastructure. A shared demo access code (`DEMO_ACCESS_CODE`) is approved for the Vercel demo only: no accounts, profiles or database. Any other form of authentication still needs the user's explicit approval.
 3. The Q&A must be voice. Do not substitute a text chat for the spoken interaction.
 4. **Silent mode:** the AI must stay silent during the presentation. No interruptions, no live coaching.
    **Live coaching mode (exception, and the only one):** the AI may speak during the presentation only when all of these hold:
@@ -128,6 +129,17 @@ Routes may change if an SDK requires it, but the functional requirements must st
 - Keep UI styling simple. Clear interaction states matter (recording, AI speaking, listening, processing, error). Do not spend time on decorative animation.
 - Keep the README and `.env.example` current when you add or change configuration.
 
+## Vercel demo deployment
+
+A Vercel deployment is approved **for a demo only** (PRD v2.1). Everything else in this file still applies.
+
+- The plan, the limits that were checked, the local-development dependencies and the open decisions are in the README section "Vercel deployment plan". Read it first.
+- Do not run `vercel` or deploy, and do not push a branch for the purpose of deploying, unless the user asks.
+- Do not call ElevenLabs or Gemini while preparing or testing a deployment, except a test the user approves. The 4.5 MB request limit test must use a dummy file that Vercel rejects before the function runs, or run with the keys unset.
+- Secrets live only in the Vercel dashboard environment variables (use the Secret type) and in `/backend/.env` locally. Never commit `.env*`, the `.vercel/` folder or files made by `vercel env pull`. Never give a secret a `VITE_` prefix.
+- The privacy rule stands: audio, transcripts and PDFs stay in memory. Storing audio in any service (for example Vercel Blob) needs the user's approval.
+- The credits rule stands, and a public URL makes it more important. No credit-spending route may be reachable by strangers. Approved for the Vercel demo only: the shared access code on every credit-spending or configuration route, the lower recorder bitrate (with the 20-minute cap kept if the measured size fits), and hiding the lab pages in the deployed build. The WAF rate-limit rule is documented only. Local development must behave as before: with no `DEMO_ACCESS_CODE` set, nothing asks for a code. Fixture-mode requests that spend no credits never need the code.
+- The Silent and Live coaching behaviour, End Presentation and the 20-minute cap rules do not change for a deployment unless the user approves a specific change.
 ## Environment and secrets
 
 - `/backend/.env` is never committed. `.env` must be in `.gitignore`.
