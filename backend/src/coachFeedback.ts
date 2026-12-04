@@ -8,7 +8,7 @@ import { LIMITS, optionalString } from "./validate.js";
 // Live coaching comments (PRD FR-11). One short spoken comment about the slide the presenter just finished.
 // Gemini writes it as structured output. The backend validates it, retries once if it is malformed, and never makes one up.
 
-export const COACH_REASONS = ["pace_fast", "pace_slow", "slide_complete", "manual"] as const;
+export const COACH_REASONS = ["pace_fast", "pace_slow", "slide_complete", "slide_check", "manual"] as const;
 export type CoachReason = (typeof COACH_REASONS)[number];
 
 const COACH_LIMITS = { slideChars: 10_000, spokenChars: 8_000 };
@@ -147,6 +147,8 @@ const REASON_FACTS: Record<CoachReason, string> = {
   pace_fast: "The app measured this slide as spoken TOO FAST. Give one specific tip about slowing down on this slide's content.",
   pace_slow: "The app measured this slide as spoken TOO SLOWLY. Give one specific tip about moving on faster with this slide's content.",
   slide_complete: "The presenter finished a slide at a normal pace. Comment only if there is unexplained jargon or an unclear explanation. Otherwise you may say nothing. A brief, specific positive remark is allowed.",
+  slide_check:
+    "The app measured this slide's pace as normal. Check ONLY for unexplained jargon (a technical term this audience would not know, which the presenter did not explain) or an unclear explanation (vague, circular, or not connected to the slide text). If you find one, name the slide and give one specific tip. If you find neither, set speak to false and comment to an empty string. Do not give praise, filler or general advice.",
   manual: "The presenter asked for feedback on this slide. Comment on jargon or clarity, or on pace if the numbers show a problem. Say nothing only if there is truly nothing useful to say.",
 };
 

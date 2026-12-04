@@ -44,6 +44,8 @@ export type CoachingEvent =
   | { type: 'words'; count: number; atMs: number }
   | { type: 'feedback_started'; slide: number; atMs: number }
   | { type: 'feedback_ended'; atMs: number }
+  /** A "slide check" came back with nothing to say. No feedback was heard, so the turn closes without starting the cooldown. */
+  | { type: 'feedback_withdrawn' }
 
 export function createTracker(): TrackerState {
   return { visits: [], coveredSlides: [], feedbackInProgressSlide: null, lastFeedbackEndedAtMs: null }
@@ -77,6 +79,9 @@ export function applyEvent(state: TrackerState, event: CoachingEvent): TrackerSt
     case 'feedback_ended':
       if (state.feedbackInProgressSlide === null) return state
       return { ...state, feedbackInProgressSlide: null, lastFeedbackEndedAtMs: event.atMs }
+    case 'feedback_withdrawn':
+      if (state.feedbackInProgressSlide === null) return state
+      return { ...state, feedbackInProgressSlide: null }
   }
 }
 
@@ -126,8 +131,12 @@ export function slideStats(state: TrackerState, slide: number, nowMs: number): S
 // ---------------------------------------------------------------------------
 
 export type PaceFlag = 'fast' | 'slow'
-/** Jargon and clarity are judged later by Gemini, so they are not reason codes yet. */
-export type CoachReason = 'pace_fast' | 'pace_slow' | 'slide_complete' | 'manual'
+/**
+ * Why Gemini is asked about a slide. The app decides pace itself (pace_fast, pace_slow). For a slide at a normal pace it asks Gemini
+ * to look for jargon or an unclear explanation: slide_check in "Only when a problem is detected" (Gemini says nothing unless it finds
+ * one), slide_complete in "Every slide" (a brief positive remark is allowed). manual is the Coach me button.
+ */
+export type CoachReason = 'pace_fast' | 'pace_slow' | 'slide_complete' | 'slide_check' | 'manual'
 export type SkipReason =
   | 'no_slide'
   | 'feedback_in_progress'
@@ -135,7 +144,6 @@ export type SkipReason =
   | 'too_quick'
   | 'too_few_words'
   | 'cooldown'
-  | 'no_problem'
 
 export type CoachDecision =
   | { coach: true; slide: number; reason: CoachReason; pace: PaceFlag | null; dwellMs: number; words: number; wpm: number | null }
@@ -178,7 +186,10 @@ const NO_DATA: Measure = { dwellMs: 0, words: 0, wpm: null }
 /**
  * Automatic feedback for the slide the presenter just left (the last closed visit). Call it once, right after a
  * slide_changed event, or use changeSlideAndDecide. The decision is not queued: if it says no, it is gone.
- * Order of checks: feedback in progress, already covered, left too quickly, too few words, cooldown, then the problem check.
+ * Order of checks: feedback in progress, already covered, left too quickly, too few words, cooldown, then pace.
+ * A slide that passes them all is always sent to the coach. A pace problem is the reason when there is one. Otherwise the reason is
+ * slide_check ("Only when a problem is detected": Gemini decides whether jargon or clarity is worth a comment, and may say nothing)
+ * or slide_complete ("Every slide").
  */
 export function decideAfterSlideChange(state: TrackerState, option: CoachingOption): CoachDecision {
   const left = state.visits.length >= 2 ? state.visits[state.visits.length - 2] : undefined
@@ -199,7 +210,7 @@ export function decideAfterSlideChange(state: TrackerState, option: CoachingOpti
   const pace = paceFlag(m, false)
   if (pace === 'fast') return coach(left.slide, m, 'pace_fast', pace)
   if (pace === 'slow') return coach(left.slide, m, 'pace_slow', pace)
-  return option === 'every_slide' ? coach(left.slide, m, 'slide_complete', null) : skip(left.slide, m, 'no_problem')
+  return coach(left.slide, m, option === 'every_slide' ? 'slide_complete' : 'slide_check', null)
 }
 
 /**
@@ -239,7 +250,6 @@ const SKIP_TEXT: Record<SkipReason, string> = {
   too_quick: 'the slide was left too quickly',
   too_few_words: 'too few words were spoken on the slide',
   cooldown: 'the cooldown has not finished',
-  no_problem: 'no problem was detected',
 }
 
 export function describeDecision(d: CoachDecision): string {

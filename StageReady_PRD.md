@@ -1,6 +1,6 @@
 # StageReady — Product Requirements Document (PRD)
 
-**Version:** 2.1  
+**Version:** 2.2  
 **Status:** v1 flow ready for implementation. Milestone 2 closed as partially verified (see README). Live coaching mode (FR-09 to FR-13) is approved in scope. Milestone 8 research is done and Design B is approved (Scribe Realtime, Gemini, text to speech). Milestone 9 builds it in steps. A Vercel deployment for a demo is approved (v2.1) with a shared demo access code, a lower recorder bitrate and hidden lab pages, for the demo only; the plan and deploy guide are in the README and nothing is deployed yet  
 **Product type:** Voice-first AI presentation simulator  
 **Target:** Hackathon MVP  
@@ -283,6 +283,8 @@ The report should be structured data rendered by the frontend, not an unstructur
 
 Use Gemini's structured-output mode with a response schema, validate the result on the backend, and retry once if it is malformed before showing an error. The exact schema is defined in Milestone 6.
 
+(v2.2) All Gemini attempts for one report (the first call, the retry for malformed output, the retries when Gemini is busy, and one retry after a time-out) share one total time budget of 270 seconds, so the report always ends inside the 300 seconds a Vercel Hobby function may run. Each attempt gets the lesser of 120 seconds and what is left. When the budget runs out the page shows a clear error and keeps the transcripts. Every success and every error carries counts and timings only (input sizes, model, per-attempt time and outcome, never content) for the Report page's Details.
+
 ### FR-08: Report Display
 
 The report page should include:
@@ -312,7 +314,7 @@ Numeric values below are starting values. Each must be a named constant in one c
 - Silent mode must behave exactly as specified in FR-01 to FR-08.
 - When Live coaching is selected, show two coaching options:
   - **Every slide**: feedback is allowed after every qualifying slide change.
-  - **Only when a problem is detected**: feedback is given only if a trigger in FR-11 fires. This is the default.
+  - **Only when a problem is detected**: after a slide that passes the FR-12 guardrails, feedback is given only if a trigger in FR-11 fires. Pace is measured by the app. Jargon and unclear explanation are judged by Gemini, so for every slide that passes the guardrails the app asks Gemini (reason `slide_check`), and Gemini answers that there is nothing to say when it finds neither. Nothing is spoken then. This is the default.
 - Starting Live coaching requires the same inputs as Silent mode (a valid PDF, persona choice). The PDF must be renderable (see FR-10).
 
 ### FR-10: Slide Viewer
@@ -345,6 +347,7 @@ What counts as a trigger (the only reasons feedback is given in "Only when a pro
 - **Pace too fast** or **too slow**, computed by the app as words per minute (words spoken on the slide divided by time on the slide). Starting thresholds: above 170 WPM is too fast, below 110 WPM is too slow.
 - **Too much jargon**: unexplained technical terms that the selected persona would not know. Judged by the model from the slide text and the spoken transcript for that slide.
 - **Unclear explanation**: the spoken explanation of the slide is vague, circular, or does not connect to the slide content. Judged by the model.
+- (v2.2) The model-judged triggers are checked on every eligible slide, not only when pace is off. A slide with a pace problem is sent with the pace reason (`pace_fast`, `pace_slow`). Any other eligible slide is sent as `slide_check`. The model is told to speak only for jargon or an unclear explanation, and to give no praise or filler. In "Every slide" the same slide is sent as `slide_complete`, where a brief positive or neutral remark is allowed. Each eligible slide therefore costs one Gemini call (plus the existing retry for malformed output), and text to speech is called only when Gemini returns a comment.
 
 When feedback is given:
 - Only after a slide change (the user moves away from a slide), or when the user clicks **Coach me on this slide** (see below).
@@ -380,6 +383,7 @@ All guardrails apply to automatic feedback. They exist to prevent the AI from na
 Additional rules:
 - Slides skipped by the user, or left under the dwell or word thresholds, produce no feedback and are not treated as an error.
 - If a slide change happens while a feedback turn is in progress or in cooldown, that slide's feedback is dropped, not queued. A queue would produce feedback about slides the user has already left.
+- (v2.2) A `slide_check` that Gemini answers with nothing to say gave the presenter no feedback, so it does not start the cooldown. The slide still counts as covered and is not asked about again automatically. A check that fails (the request errors) ends the turn and starts the cooldown, as before.
 - A control to switch coaching off mid-presentation is not part of v2.0.
 - The word count and WPM come from the Scribe Realtime transcript and its word timestamps. Words committed while the coach's audio is playing are discarded, so the coach's voice is never counted as the presenter. If the live transcript is unavailable, the WPM trigger is disabled and not guessed.
 - A session time cap limits live coaching: `COACHING_SESSION_CAP_SECONDS = 600`, enforced by ElevenLabs through the Scribe Realtime token. When it is reached only coaching ends. The recording and the presentation continue until the user clicks End Presentation.
@@ -493,6 +497,8 @@ GEMINI_API_KEY=
 ```
 
 Live coaching (v2.0) adds one optional variable: `ELEVENLABS_COACH_VOICE_ID`, the voice used for spoken coaching feedback.
+
+(v2.2) `GEMINI_THINKING_LEVEL` is optional (`low`, `medium` or `high`). It sets how long Gemini thinks for the report and the coach comments. Unset keeps the model's default. A value that is not one of the three is ignored with a warning.
 
 ### Required credentials
 
@@ -617,6 +623,7 @@ The application must handle:
 - Q&A transcript retrieval failure.
 - Gemini API failure.
 - Malformed Gemini response.
+- (v2.2) Gemini does not answer in time (`gemini_timeout`), or the report's total time budget runs out (`report_time_budget_exceeded`). Show the error with a Details section of counts and timings, keep the transcripts, and let the user Retry without re-entering anything.
 - Network disconnection.
 - (Live coaching) PDF page rendering failure.
 - (Live coaching) Failure of the live transcript connection (Scribe Realtime), of the Gemini coach request, or of text to speech during the presentation. The presentation must continue and the user is told coaching is unavailable. Coaching failure must never lose the recording.
@@ -806,6 +813,11 @@ Every major product and technical decision should support that experience:
 
 ---
 
+## Appendix: Revision Notes (v2.2)
+
+- FR-07: the report call has one total time budget (270 s) shared by every Gemini attempt, with one retry after a time-out. The page shows counts and timings (never content) in a Details section. Section 9 gains the time-out and budget cases.
+- FR-11 and FR-09: "Only when a problem is detected" now asks Gemini about every eligible slide (reason `slide_check`) and Gemini may answer that there is nothing to say. Before, only pace could trigger feedback in this mode, so jargon and clarity were never judged unless pace was off. Pace behaviour and "Every slide" are unchanged.
+- FR-12: a `slide_check` with nothing to say does not start the cooldown.
 ## Appendix: Revision Notes (v2.1)
 
 - Section 10: a Vercel deployment for a demo is approved and replaces "public deployment" as out of scope. Production or public hosting beyond the approved demo is still out of scope.

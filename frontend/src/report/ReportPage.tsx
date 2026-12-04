@@ -6,7 +6,7 @@ import type { Category, CategoryKey, CoachingChange, EvaluateResponse, LiveCoach
 
 export type ReportState =
   | { status: 'loading'; attempt: number; startedAt: number }
-  | { status: 'error'; code: string; message: string }
+  | { status: 'error'; code: string; message: string; diagnostics?: unknown }
   | { status: 'done'; data: EvaluateResponse }
 
 /** After this long the page explains that the backend may be waiting for a busy Gemini. */
@@ -28,11 +28,11 @@ function ReportProgress({ attempt, startedAt }: { attempt: number; startedAt: nu
       <p className="hand text-2xl">
         {attempt > 1 ? `Retrying the report (attempt ${attempt})` : 'Generating report'}… <span className="mono text-lg">{elapsed} s</span>
       </p>
-      <p className="t-pencil text-sm">Gemini reads your slides and both transcripts. This can take up to a minute.</p>
+      <p className="t-pencil text-sm">Gemini reads your slides and both transcripts. A long session can take a few minutes.</p>
       {now - startedAt >= SLOW_NOTICE_MS && (
         <p className="text-sm">
-          Still working. If Gemini is busy, the backend waits and retries by itself, up to 3 times (after 2, 5 and 10 seconds). This page cannot see those retries
-          while they happen; it reports them when the report arrives.
+          Still working. If Gemini is slow or busy, the backend waits and tries again by itself, all within one time limit of about 4.5 minutes. This page cannot
+          see those retries while they happen; it reports them when the report arrives.
         </p>
       )}
     </div>
@@ -44,6 +44,37 @@ const CHANGE_LABEL: Record<CoachingChange, string> = {
   no_change: 'No clear change',
   worse: 'Got worse',
   not_enough_data: 'Not enough data',
+}
+
+/**
+ * The numbers behind one report run: input sizes, the model, and each attempt's time and outcome. Counts and timings only, never your words.
+ * Copy it into a message when a report is slow or fails.
+ */
+function RunDetails({ title, payload }: { title: string; payload: unknown }) {
+  const [copied, setCopied] = useState(false)
+  const text = JSON.stringify(payload, null, 2)
+  return (
+    <details className="text-sm" data-testid="report-details">
+      <summary className="t-rust cursor-pointer font-semibold">{title}</summary>
+      <p className="t-pencil mt-1 text-xs">Sizes, token counts and timings only. No transcript, slide or background text is included.</p>
+      <pre className="mt-2 max-h-72 overflow-auto rounded border border-[var(--ink)] bg-[var(--paper)] p-3 text-xs" tabIndex={0}>
+        {text}
+      </pre>
+      <Btn
+        variant="plain"
+        size="sm"
+        className="mt-2"
+        onClick={() => {
+          void navigator.clipboard
+            ?.writeText(text)
+            .then(() => setCopied(true))
+            .catch(() => setCopied(false))
+        }}
+      >
+        {copied ? 'Copied' : 'Copy details'}
+      </Btn>
+    </details>
+  )
 }
 
 function LiveCoachingCard({ section }: { section: LiveCoachingSection }) {
@@ -184,11 +215,13 @@ export function ReportPage({
             Error code: <code>{state.code}</code>
           </p>
           <p>Your transcripts are still in memory. Retry sends the same session again.</p>
+          <RunDetails title="Details" payload={{ error: { code: state.code, message: state.message }, diagnostics: state.diagnostics ?? null }} />
           <Btn onClick={onRetry}>Retry</Btn>
         </div>
       )}
 
       {state.status === 'done' && <ReportBody data={state.data} />}
+      {state.status === 'done' && state.data.meta.diagnostics !== undefined && <RunDetails title="Report timing details" payload={state.data.meta.diagnostics} />}
 
       {state.status !== 'loading' && (
         <div className="space-y-2 border-t-2 border-dashed border-[var(--ink)] pt-6">

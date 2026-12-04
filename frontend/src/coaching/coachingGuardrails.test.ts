@@ -160,12 +160,13 @@ describe('pace', () => {
     stay(start(1), 0, MINUTE, wpm, 2, option).decision
 
   it('exactly the fast threshold is not too fast, one word per minute above is', () => {
-    mustSkip(paceDecision(PACE_TOO_FAST_WPM), 'no_problem')
+    // At exactly the threshold the pace is fine, so the slide goes to Gemini as a slide check instead.
+    assert.equal(mustCoach(paceDecision(PACE_TOO_FAST_WPM)).reason, 'slide_check')
     assert.equal(mustCoach(paceDecision(PACE_TOO_FAST_WPM + 1)).reason, 'pace_fast')
   })
 
   it('exactly the slow threshold is not too slow, one word per minute below is', () => {
-    mustSkip(paceDecision(PACE_TOO_SLOW_WPM), 'no_problem')
+    assert.equal(mustCoach(paceDecision(PACE_TOO_SLOW_WPM)).reason, 'slide_check')
     assert.equal(mustCoach(paceDecision(PACE_TOO_SLOW_WPM - 1)).reason, 'pace_slow')
   })
 
@@ -189,12 +190,75 @@ describe('pace', () => {
   })
 })
 
+describe('slide check (only when a problem is detected)', () => {
+  const words = MIN_WORDS_PER_SLIDE + 10
+  const check = (dwellMs: number, n: number, state: TrackerState = start(1)) => stay(state, 0, dwellMs, n, 2, 'on_problem').decision
+
+  it('still obeys every guardrail before asking Gemini', () => {
+    mustSkip(check(MIN_DWELL_MS - 1, words), 'too_quick')
+    mustSkip(check(normalDwellMs(words), 0), 'too_few_words')
+    mustSkip(check(normalDwellMs(words), MIN_WORDS_PER_SLIDE - 1), 'too_few_words')
+    mustSkip(check(normalDwellMs(words), words, feedback(start(1), 1, 0, 0)), 'already_covered')
+  })
+
+  it('asks at exactly the minimum words and the minimum dwell', () => {
+    assert.equal(mustCoach(check(Math.max(MIN_DWELL_MS, normalDwellMs(MIN_WORDS_PER_SLIDE)), MIN_WORDS_PER_SLIDE)).reason, 'slide_check')
+  })
+
+  it('waits for the cooldown after spoken feedback, and asks once the cooldown has passed', () => {
+    const before = feedback(start(1), 0, 0, 0)
+    const dwell = normalDwellMs(words)
+    // Slide 2 starts at once and is left at `dwell`: the cooldown (counted from the end of the feedback at 0) has not finished.
+    let s = applyEvent(before, { type: 'slide_changed', slide: 2, atMs: 0 })
+    s = speak(s, words, dwell)
+    mustSkip(changeSlideAndDecide(s, 3, dwell, 'on_problem').decision, 'cooldown')
+    // The same stay, but the feedback ended long ago.
+    const longAgo = feedback(start(1), 1, -COOLDOWN_MS * 2, -COOLDOWN_MS * 2)
+    let t = applyEvent(longAgo, { type: 'slide_changed', slide: 2, atMs: 0 })
+    t = speak(t, words, dwell)
+    assert.equal(mustCoach(changeSlideAndDecide(t, 3, dwell, 'on_problem').decision).reason, 'slide_check')
+  })
+
+  it('a pace problem is still sent as a pace reason, not as a slide check', () => {
+    const fast = stay(start(1), 0, MINUTE, PACE_TOO_FAST_WPM + 10, 2, 'on_problem').decision
+    assert.equal(mustCoach(fast).reason, 'pace_fast')
+  })
+
+  it('a withdrawn check closes the turn without starting the cooldown, and an ended one starts it', () => {
+    const open = applyEvent(start(1), { type: 'feedback_started', slide: 1, atMs: 100 })
+    const withdrawn = applyEvent(open, { type: 'feedback_withdrawn' })
+    assert.equal(withdrawn.feedbackInProgressSlide, null)
+    assert.equal(withdrawn.lastFeedbackEndedAtMs, null)
+    assert.deepEqual(withdrawn.coveredSlides, [1])
+    const ended = applyEvent(open, { type: 'feedback_ended', atMs: 500 })
+    assert.equal(ended.lastFeedbackEndedAtMs, 500)
+    // Nothing in progress: withdrawing changes nothing.
+    const idle = start(1)
+    assert.equal(applyEvent(idle, { type: 'feedback_withdrawn' }), idle)
+  })
+
+  it('is described in the decision log', () => {
+    const d = check(normalDwellMs(words), words)
+    assert.match(describeDecision(d as CoachDecision), /^Coach would speak: slide_check on slide 1 \(/)
+  })
+})
+
 describe('coaching options', () => {
   const normalWords = MIN_WORDS_PER_SLIDE + 10
   const normal = (option: CoachingOption) => stay(start(1), 0, normalDwellMs(normalWords), normalWords, 2, option).decision
 
-  it('"only when a problem is detected" stays silent at a normal pace', () => {
-    mustSkip(normal('on_problem'), 'no_problem')
+  it('"only when a problem is detected" asks Gemini to check a normal-pace slide, as slide_check', () => {
+    const d = mustCoach(normal('on_problem'))
+    assert.equal(d.reason, 'slide_check')
+    assert.equal(d.pace, null)
+  })
+
+  it('the two options differ only in the reason sent for a normal-pace slide', () => {
+    const a = mustCoach(normal('on_problem'))
+    const b = mustCoach(normal('every_slide'))
+    assert.equal(a.reason, 'slide_check')
+    assert.equal(b.reason, 'slide_complete')
+    assert.deepEqual({ ...a, reason: null }, { ...b, reason: null })
   })
 
   it('"every slide" coaches a normal-pace slide as slide_complete', () => {

@@ -13,6 +13,10 @@
       "speak": true,
       "comment": "On slide {slide}, that was clear. One thing to check: would someone new to this know the technical term you used?"
     },
+    "slide_check": {
+      "speak": false,
+      "comment": ""
+    },
     "manual": {
       "speak": true,
       "comment": "On slide {slide}, you asked for feedback. Try giving one plain-language example for the main idea before you move on."

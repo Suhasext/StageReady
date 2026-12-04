@@ -320,12 +320,16 @@ export class MalformedReportError extends Error {
   }
 }
 
-export async function generateReport(input: EvaluationInput, generate: Generate): Promise<{ report: FinalReport; attempts: number }> {
+/** Called after each answer is checked: the attempt number, whether it passed, and how many rules it broke (a number, never the rules). */
+export type ValidationNote = (attempt: number, outcome: "ok" | "malformed", issueCount: number) => void;
+
+export async function generateReport(input: EvaluationInput, generate: Generate, onValidation?: ValidationNote): Promise<{ report: FinalReport; attempts: number }> {
   const system = buildSystemInstruction(input.persona, Boolean(input.liveCoaching));
   let issues: string[] = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const raw = await generate(system, buildEvaluationInput(input, attempt > 1 ? issues.join("; ") : undefined));
     const result = validateReport(raw, input);
+    onValidation?.(attempt, result.ok ? "ok" : "malformed", result.ok ? 0 : result.issues.length);
     if (result.ok) return { report: finalizeReport(result.report, input), attempts: attempt };
     issues = result.issues;
   }

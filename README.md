@@ -40,7 +40,7 @@ GEMINI_API_KEY=
 GEMINI_MODEL=
 ```
 
-`GEMINI_MODEL` is optional. The default, `gemini-3.8-flash`, is listed as "Free of charge" on the Free tier on the [Gemini pricing page](https://ai.google.dev/gemini-api/docs/pricing) (checked 2026-11-28). `gemini-4-carbon`, `gemini-4-argon` and `gemini-4-neon` are not available on the Free tier.
+`GEMINI_THINKING_LEVEL` is optional too (`low`, `medium` or `high`; empty keeps the model's default). See "Gemini check and GEMINI_THINKING_LEVEL". `GEMINI_MODEL` is optional. The default, `gemini-3.8-flash`, is listed as "Free of charge" on the Free tier on the [Gemini pricing page](https://ai.google.dev/gemini-api/docs/pricing) (checked 2026-11-28). `gemini-4-carbon`, `gemini-4-argon` and `gemini-4-neon` are not available on the Free tier.
 
 ## Fixture mode (no ElevenLabs or Gemini calls, no credits)
 
@@ -88,7 +88,8 @@ With fixture mode off, the only automatic requests are `GET /api/preflight` on t
 - **Not from Gemini:** `overallScore` is the average of the four category scores, rounded to one decimal, computed by the backend. Delivery is `{ assessed, wordsPerMinute, note }` with no score. It is "Not assessed" when the pace is missing or not between 1 and 399 wpm. Any overall or Delivery score in Gemini's answer is dropped.
 - **Checks beyond the schema:** the docs say `minLength`, `maxLength` and `uniqueItems` are not enforced by Gemini, while `minItems`, `maxItems`, `minimum` and `maximum` are. The backend also rejects an answer when an evidence excerpt is over 35 words or does not appear word for word in the two transcripts (case and punctuation ignored, "..." allowed between exact parts), or when the feedback mentions eye contact, body language, posture, gestures, facial expression or tone of voice.
 - **Retry once:** if the answer fails validation, the backend asks once more, with the reasons (field names only) added to the prompt. If that fails too it returns `report_malformed` and the page shows an error, never a report.
-- **Error codes:** `gemini_not_configured` (503), `gemini_quota_exceeded` (429), `gemini_auth`, `gemini_model_not_found`, `gemini_request_rejected`, `gemini_unavailable`, `gemini_unreachable`, `report_malformed` (502). The Report page shows the message and **Retry**, which sends the same session again.
+- **One time budget (build step 8):** every Gemini attempt, wait and retry shares 270 s, one retry follows a time-out, and each call gets min(120 s, time left). See "Report timeout and the coach slide check".
+- **Error codes:** `gemini_not_configured` (503), `gemini_quota_exceeded` (429), `gemini_auth`, `gemini_model_not_found`, `gemini_request_rejected`, `gemini_unavailable`, `gemini_unreachable`, `report_malformed` (502), and since step 8 `gemini_timeout` and `report_time_budget_exceeded` (504). Every answer carries `diagnostics` (counts and timings only). The Report page shows the message, a **Details** section and **Retry**, which sends the same session again.
 
 ## Demo runbook
 
@@ -786,7 +787,7 @@ No credits, no ElevenLabs or Gemini calls, no text to speech, no microphone.
   - a tracker (`applyEvent`) fed by `slide_changed`, `words` (count and the time they were spoken), `feedback_started` and `feedback_ended`. It derives dwell time, word count, wpm and "feedback given" per slide (`slideStats`);
   - `decideAfterSlideChange` (automatic, for the slide just left) and `decideManual` ("Coach me on this slide"), plus `changeSlideAndDecide`, which records a change and decides in one step;
   - `describeDecision`, the text shown in the panel.
-  Reason codes are `pace_fast`, `pace_slow`, `slide_complete` and `manual`. There is no jargon or clarity detector. Those come with Gemini in step 4.
+  Reason codes are `pace_fast`, `pace_slow`, `slide_complete`, `slide_check` (added in step 8) and `manual`. The app measures pace itself. Jargon and clarity are judged by Gemini, which is asked about every eligible slide.
 - **Every threshold comes from `coachingConfig.ts`.** The only literals elsewhere are the unit conversions 1000 and 60000. The simulation numbers (40 and 10 words, 150, 190 and 90 wpm, 10 s wait) are in the same file.
 - **Check order for automatic feedback:** feedback in progress, already covered, left too quickly, too few words, cooldown, then the problem check. Boundaries: exactly the minimum dwell passes, exactly the minimum words passes, exactly 170 or 110 wpm is not a pace problem, exactly the cooldown passes.
 - **Simulation panel** (`SimulationPanel.tsx`, `useCoachingSimulation.ts`): shown only in fixture mode. It has the coaching option, the simulated speech buttons, Wait 10 s, Coach me on this slide, Reset, the latest decision, a log, and the current slide's numbers. The real Next and Previous drive the slide changes. Feedback is placeholder text. `SlideViewer` is now controlled by the page (`index` and `onIndexChange`).
@@ -873,7 +874,7 @@ Not verified: Silent mode with a real microphone, real Scribe, the real agent an
 | The report schema is the one proposed by the product owner, unchanged. The backend adds `persona`, `overallScore` and `delivery`. List lengths are capped by the backend (5 strengths, 5 weaknesses, 5 improvements, 8 Q&A entries) instead of in the Gemini schema. | The docs warn that `maxItems` enlarges the schema Gemini compiles and can cause a 400. |
 | Evidence must be copied from the transcripts. The backend checks each excerpt against both transcripts and allows up to 35 words, a little above the "about 25" asked for. | The schema cannot express either rule. A small margin avoids rejecting near-misses. |
 | Feedback that mentions eye contact, body language, posture, gestures, facial expression or tone of voice is treated as malformed. "Confidence" is not on the list. | PRD Delivery rules. "Confident" is common in ordinary feedback ("answer with confidence in the numbers"), so blocking it would reject valid reports. |
-| The Gemini SDK's own retries are off (`maxRetries: 0`), with a 60 s timeout. The only retry is the one after a malformed answer. | AGENTS.md "retry once". Keeps report time predictable. |
+| The Gemini SDK's own retries are off (`maxRetries: 0`). Step 8 replaced the fixed 60 s timeout with one total budget (270 s) shared by every attempt, with one extra try after a time-out. See "Report timeout and the coach slide check". | AGENTS.md "retry once". Keeps report time predictable and inside the 300 s Vercel Hobby limit. |
 | In fixture mode the backend validates the synthetic report from `/fixtures` instead of calling Gemini, so the fixture path goes through the same code. | Fixtures first, no credits. |
 | Milestone 7: **Start new session** clears setup, transcripts, Q&A and report, and remounts every page, so nothing carries over between demo runs. A report answer that arrives after a new session starts is ignored. | Task item 2. |
 | `GET /api/preflight` returns booleans for each variable and for transcription, voice Q&A and report. It makes no outside call, so the Setup page loads it automatically. `GET /api/preflight/elevenlabs-credits` reads the documented subscription endpoint, behind a button. | Task item 5 and the credits rule. |
@@ -947,13 +948,131 @@ Not verified: Silent mode with a real microphone, real Scribe, the real agent an
 | The top bar steps are buttons. Home and Setup are always open. Stage needs a started session, Q&A needs a transcript, Report needs a requested report, and Stage, Q&A and Report must also have been reached once. Locked steps use `aria-disabled`. | Stops the bar from skipping the Continue to Q&A button. |
 | Screens that hold a live recording or voice session report it through `useSessionActivity`. Leaving them (top bar, Back button or the browser Back button) opens a "Leave this session?" prompt, and a reload shows the browser's own prompt. Fixture runs are exempt. | Stops accidental loss. The browser Back button cannot be cancelled, so the URL is restored and the prompt is shown. |
 | `useRecorder` now releases the microphone when its screen unmounts. | Needed so confirming "Leave anyway" during a recording does not leave the microphone on. |
-| Returning to a finished Stage or Q&A shows its result (transcript, coaching summary, Q&A transcript) instead of a blank start. | Keeps completed work visible when navigating back and forth. |## Vercel deployment plan
+| Returning to a finished Stage or Q&A shows its result (transcript, coaching summary, Q&A transcript) instead of a blank start. | Keeps completed work visible when navigating back and forth. |### Report timeout and the coach slide check (build step 8)
 | UI sound effects are synthesized with the Web Audio API in `frontend/src/shared/sound.ts` (no audio files). The context is created on the first click or key press. The header speaker button mutes them, and the choice is saved in `localStorage` as `stageready_sfx_muted`. | Zero assets, and nothing plays before the user has interacted. |
 | All effects are silent while the microphone is open: Silent recording, Live coaching from starting to stopping, and the live voice Q&A. Screens report this with `useMicOpen`. Fixture runs use no microphone, so their sounds still play. | Speaker sounds must not bleed into the recording or the voice session. |
 | The click ink-tick burst is drawn by one document-level click listener (`inkBurst.ts`), so every button, card, summary and link gets it, not only `Btn`. Disabled and `aria-disabled` controls are skipped, and reduced-motion users get none. `Btn` plays the thock itself (`quiet` turns it off for the slide buttons, which flip instead). | One listener covers raw buttons too, such as the persona cards and the top bar. |
 | The finished-report chime plays from `App` when the report request completes, not from `ReportPage`. | `ReportPage` also mounts when you revisit a finished report, which would chime again. |
 | The top bar is `position: sticky` with an opaque `--paper` background, one row and a 56px minimum height. A scroll listener in `TopBar` adds `header--scrolled` (hairline border and soft shadow) after 12px. On narrow windows the steps scroll sideways instead of wrapping. `html`/`body`/`#root` use `overflow-x: clip`, never `hidden`. | `overflow: hidden` on an ancestor would switch sticky off. `clip` still hides tilted cards that poke past the window edge. |
 | A Vercel deployment for a demo is approved in PRD v2.1 and AGENTS.md. Step 7 prepared it (access code, 24 kbps recorder bitrate, hidden labs, two Vercel projects) and nothing is deployed. The 20-minute cap stays, because the measured size fits. Storing audio in a storage service and any other host still need separate approval. | Product owner decision. The authentication ban and the privacy rule are unchanged until approved. |
+
+### Report timeout and the coach slide check (build step 8)
+
+#### Report timeout: what was found, what changed, what is not known
+
+The owner's real run failed with `gemini_unreachable` after a 60 s timeout on a ~5 minute Q&A. No live call was made for this work, so the cause is **not measured yet**. What the code and docs show:
+
+- **The old path hid a slow answer behind a network-sounding error.** Each attempt had a fixed 60 s SDK timeout. When the SDK gives up it throws `APIConnectionTimeoutError` ("Request timed out. This is a client-side timeout.") with no HTTP status, and the old mapping turned every status-less error into `gemini_unreachable` ("Could not reach Gemini (network error or timeout)"). So the message fits a call that simply ran past 60 s. It is consistent with that, not proof.
+- **Likely driver: output plus thinking, not input.** A 5-minute Q&A is a few hundred words. The whole prompt (slides, background, both transcripts) is probably 3,000 to 8,000 tokens, far under the model's 1,048,576 input limit. The answer is a long JSON (four categories with feedback and evidence, up to 8 question reviews, up to 5 strengths, weaknesses and improvements; the saved fixture report is 5.2 kB, about 1,300 tokens, for a much shorter session). On top of that `gemini-3.8-flash` thinks by default. These are estimates. The new details record the real input sizes and the real thought and output token counts, which will settle it.
+
+Verified in the **installed types** (`@google/genai` 3.6.1, `genai.d.ts`):
+- `interactions.create(params, options)` takes `options.timeout` (milliseconds) and `options.maxRetries`.
+- `generation_config` accepts `max_output_tokens` and `thinking_level` (`"minimal" | "low" | "medium" | "high" | "xhigh"`).
+- The returned interaction has `usage` with `total_input_tokens`, `total_output_tokens`, `total_thought_tokens`, `total_tokens`, and a `status` (it is `incomplete` when `max_output_tokens` cuts the answer).
+
+Verified in the **Gemini docs** (https://aistudio.google.com/docs/thinking and https://aistudio.google.com/docs/models/gemini-3.8-flash; `ai.google.dev` redirects to `aistudio.google.com`):
+- `gemini-3.8-flash`: thinking is on by default at `medium`. Supported levels are `low`, `medium`, `high`. `minimal` is **not** supported on this model.
+- `max_output_tokens` counts thinking tokens. Reaching it ends the answer with status `incomplete` and truncated or empty output, and the docs advise lowering `thinking_level` rather than setting a small `max_output_tokens`.
+- Token limits: input 1,048,576, output 65,536.
+
+**Not verified:** how long this model takes for this prompt, how many thought tokens it spends, and whether the 60 s limit was hit by thinking, by output length or by Gemini being slow that minute. No setting was changed: not the model, not `thinking_level`, not `max_output_tokens`.
+
+What changed:
+- **Diagnostics (counts and timings only).** Every `/api/evaluate` answer, success or error, now carries `diagnostics`: the model id; input size per section in characters and words (slides with slide count, background, presentation transcript, Q&A transcript, coaching log with comment count, the prompt's total characters); the budget used; and every attempt in order with its start offset, elapsed time, time limit given, outcome (`ok`, `timeout`, `unavailable`, an error code, `fixture`), HTTP status when there was one, Gemini token counts (input, output, thought, total) and Gemini's status. Validation results appear as their own entries with only the number of rules broken. A test checks that marker words from the background, slides and transcripts never appear in the details, and that every string in them is short. Nothing with content is logged.
+- **Report page.** An error shows the code and a **Details** section (the same text, with a **Copy details** button). A finished report has a collapsed **Report timing details** with the same numbers for a successful run, so a slow success is measurable too.
+- **One total time budget** (all constants in `backend/src/config.ts`): `REPORT_TOTAL_BUDGET_MS` 270 s (Vercel Hobby allows 300 s; 30 s are kept back), `REPORT_ATTEMPT_MAX_MS` 120 s, `REPORT_MIN_ATTEMPT_MS` 15 s, `REPORT_TIMEOUT_RETRIES` 1. Each call gets the lesser of 120 s and what is left. No call starts with under 15 s left. The waits between busy retries come out of the same budget.
+- **Three retries, kept apart:** a timeout is retried once for the whole report (new code on a second timeout: `gemini_timeout`, 504); busy answers (5xx) keep their 3 retries after 2, 5 and 10 s; malformed output keeps its one extra call. When the budget runs out the error is `report_time_budget_exceeded` (504) with a message that says so. The old codes are unchanged. The old fixed 60 s limit is gone: the first call may now take up to 120 s.
+- **Tests (no network):** `backend/src/reportBudget.test.ts` uses a fake clock and a fake Gemini call. It covers the constants fitting 300 s, the per-call limit being derived from what is left, a timeout retried exactly once (and once per report, not once per call), busy retries counted separately and paid for from the budget, the budget error, other errors not retried, and the diagnostics holding no content.
+
+**Not built, needs your approval.** If the first details show that thought or output tokens dominate, the smallest options are, in order:
+1. Report-only `thinking_level: "low"` through an optional `GEMINI_THINKING_LEVEL` variable (one setting, no split). **Built in step 9 as an optional setting that is off by default, and it applies to the coach too.** The docs list `low` for this model. It may change the depth of the feedback, so it should be tried on a few real sessions.
+2. If that is not enough, the smallest split: two calls at the same time. Call A returns the four scored categories and the summary. Call B returns `qaFeedback`, `strengths`, `weaknesses`, `improvements` and, for Live coaching, the coaching section. Each answer is about half as long and is validated on its own, and the backend merges them. A needs both transcripts and slides, and B needs both too, so input tokens double (small). If either call fails the report fails. It would use the same total budget.
+
+#### Retry and "Back to Q&A" on the Report page (confirmed, nothing to fix)
+
+- **Retry does not clear anything.** It calls the same function with the setup, presentation transcript and Q&A result still in `App` memory. Confirmed in the browser with a test proxy that turned the first `/api/evaluate` answer into a 504 carrying the real details: the error page showed the code and Details, **Retry** produced the report from the same session, and the transcripts were untouched.
+- **Back to Q&A after a finished Q&A shows the finished transcript, not a restart.** Confirmed in the browser: "Q&A complete", the full transcript and **Generate report** are shown again.
+
+#### Coach checks each slide ("Only when a problem is detected")
+
+| Decision | Reason |
+|---|---|
+| New reason code `slide_check`. After the guardrails pass (minimum words, minimum dwell, cooldown, not already covered), a slide with a pace problem is still sent as `pace_fast` or `pace_slow`. Any other slide is sent to `/api/coach/feedback` as `slide_check` and Gemini may answer `speak: false`. Before, "Only when a problem is detected" asked only for pace problems, so jargon and clarity were never judged unless pace was off. The decision `no_problem` no longer exists. | The PRD already listed jargon and unclear explanation as triggers judged by the model, but nothing asked the model. |
+| "Every slide" is unchanged: it keeps `slide_complete`, where a brief positive or neutral remark is allowed. The two options now differ only in that reason and its prompt. The `slide_check` prompt says to look only for unexplained jargon or an unclear explanation, to say nothing otherwise, and to give no praise or filler. The system rules are the same: no tone, confidence, body language, filler counts or fact checking. | Keeps the two options distinct without changing the guardrails. |
+| A `slide_check` that finds nothing is logged as a silent comment, covers the slide, speaks nothing and does **not** start the cooldown. A check that speaks starts the cooldown at the end of its audio, as before. A check that fails ends the turn and starts the cooldown, as before. | A silent check gave the presenter no feedback. If it started the 30 s cooldown, a deck presented at under 30 s per slide would be checked about once every other slide. The PRD now says so. |
+| Fixture mode: the fixed reply for `slide_check` is **silent** (`speak: false`). | It shows the "nothing to add" path without inventing a clarity comment, and the simulation then shows the real behaviour: a quiet check, no cooldown, then a spoken pace comment and a cooldown. No backend call is made in fixture mode. |
+| Cost. **Extra Gemini calls: up to one per slide change that passes the guardrails with a normal pace**, which is up to N−1 for a deck of N slides shown in order (the last slide has no change after it; "Coach me" covers it). Fewer in practice: slides under 20 words or 5 s, covered slides, slides left inside a cooldown after spoken feedback, and slides left while a reply is still pending are not asked. Each call is short (a slide's text and what was said on it), has a 30 s limit, and repeats at most once for malformed output and up to three times when Gemini is busy. "Every slide" already made the same calls. Text to speech is called only when Gemini returns a comment. | The count the owner asked for. Measured in the fixture run: 5 normal slides produced exactly 5 requests; short and skipped slides produced none. |
+| The Live coaching section of the report receives the silent checks as "(the coach said nothing)" lines, one per checked slide, so the log can be longer. The cap of 100 comments in the log is unchanged. | Silent checks are real events in the session. |
+
+### Gemini check and GEMINI_THINKING_LEVEL (build step 9)
+
+The report call timed out twice at 120 s with no HTTP error, on a prompt of about 14,000 characters, and a real Gemini report has never succeeded in this project. Nothing here was measured against Gemini: no live call was made. This step adds one setting and one tool so the cause can be found with a few real calls that you run yourself.
+
+#### GEMINI_THINKING_LEVEL
+
+- **Optional.** `low`, `medium` or `high` (any case). **Unset means exactly today's behaviour**: nothing is added to the request.
+- **Where it applies:** the report call and the coach comment calls (both go through `geminiRawCall`). It is sent as `generation_config.thinking_level` in the `interactions.create` request. The installed `@google/genai` 3.6.1 types show `generation_config.thinking_level` with the values `minimal`, `low`, `medium`, `high`, `xhigh`. The current Gemini docs (https://aistudio.google.com/docs/thinking) list `low`, `medium` and `high` for `gemini-3.8-flash`, which thinks at `medium` by default, and say `minimal` is not supported on it. So only those three are accepted.
+- **Bad values are ignored, not fatal.** Any other value is dropped, the model's default is used, and the message "GEMINI_THINKING_LEVEL is not one of low, medium, high, so it is ignored…" is shown in three places: a warning in the backend console at start-up, `warnings` in `/api/preflight`, and the report details, which say `thinkingLevel: "default"`. The message never repeats the bad value. Ignoring was chosen over rejecting so that a typo cannot stop every report and every coach comment.
+- **Visible in the details.** Every report's diagnostics now has `thinkingLevel` (`"low"`, `"medium"`, `"high"` or `"default"`).
+- **Documented in** `backend/.env.example`, in the Vercel environment variable table below, and in PRD Section 6.
+- **Not verified live:** that the API accepts `thinking_level` on this model with `response_format` together, and what it does to the quality of the report. The check below tests the request shape once.
+
+#### `npm run gemini-check`
+
+A diagnostic you run yourself, from `/backend`. It loads `backend/.env` the normal way when it runs (the key never passes through anyone else), uses **dummy text only** (an invented parcel-sorting project, 14,000 characters) and prints **timings and counts only**: never any model output and never an error message from the model. It says at the top that it uses your Gemini quota (the free tier, if that is your plan) and makes **no ElevenLabs calls and uses no ElevenLabs credits**. Each step has a 60 s limit and the run stops at the first failure.
+
+| Step | Prompt | Response format | Thinking |
+|---|---|---|---|
+| a | trivial ("say that you are ready") | none (plain text) | model default |
+| b | the same trivial prompt | the real report JSON schema | model default |
+| c | dummy text, about 14,000 characters (system plus user) | the real report JSON schema | model default (forced, whatever `GEMINI_THINKING_LEVEL` says) |
+| d | the same as c | the real report JSON schema | `low` |
+
+It prints one table (step, model, elapsed ms, input tokens, output tokens, thinking tokens, outcome) and a short explanation of what the stop point suggests. How to read it:
+- **a fails or is slow:** the problem is the model, the key, the quota, the network or the API, not the report schema or the prompt size.
+- **a works, b fails:** the report schema as `response_format` is the likely cause.
+- **b works, c fails:** the long prompt, the long output or the thinking is the cause. Run again with `--keep-going` to also run d.
+- **c works but is slow, d is much faster:** thinking dominates. Set `GEMINI_THINKING_LEVEL=low`.
+- **c and d both work:** Gemini is fine with this shape, so look at the real data, not the model.
+
+**Run it (Windows PowerShell):**
+
+```powershell
+cd C:\Users\Vishruth\Desktop\StageReady\backend
+npm run gemini-check
+```
+
+Other forms:
+
+```powershell
+# try another model for this run only (nothing is written to .env)
+npm run gemini-check -- --model=gemini-3.6-flash
+# carry on after a failed step, so step d runs even if step c timed out
+npm run gemini-check -- --keep-going
+# if PowerShell swallows the "--", use the environment instead (the shell value wins over .env):
+$env:GEMINI_MODEL = "gemini-3.6-flash"; npm run gemini-check; Remove-Item Env:GEMINI_MODEL
+```
+
+The docs' model list (https://aistudio.google.com/docs/models) names `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` among the Gemini 3 models. Which of them your key can use on the Free tier was **not** checked, so a model that is not available shows as `error:gemini_model_not_found (HTTP 404)` or `gemini_auth`.
+
+**What to paste back:** the `Model:` line, the line "The dummy report prompt is N characters", the table, and the lines after it ("Stopped at step…" or "All four steps finished…"). They hold no key, no model text and none of your transcripts. The run makes at most four requests of free-tier quota and takes at most four minutes.
+
+**Tested without Gemini:** `backend/src/geminiCheckCore.test.ts` uses a fake call and fake clock to check the step order and parameters (schema, thinking), the 60 s limit per step, stopping at the first failure, `--keep-going`, how time-outs and HTTP errors are named, that nothing from the model reaches the printed text, the dummy prompt size, the argument parsing and the `GEMINI_THINKING_LEVEL` rules. The script itself was run only with no key (it prints "GEMINI_API_KEY is not set… Nothing was sent.") and with `--help`.
+
+#### Does `interactions.create` stream? (report only, not built)
+
+**Yes.** Verified two ways.
+- **Installed types** (`@google/genai` 3.6.1, `genai.d.ts`): `create(params with stream: true, options)` returns `APIPromise<Stream<InteractionSSEEvent>>`. The event types are `interaction.created`, `interaction.status_update`, `step.start`, `step.delta`, `step.stop`, `interaction.completed` and an error event. `interaction.completed` carries the final status and the token usage. Events have an `event_id` that is meant for resuming a stream. `generation_config.thinking_summaries` (`"auto"` or `"none"`) turns on short summaries of the model's reasoning, which arrive as `thought_summary` deltas.
+- **Docs** (https://aistudio.google.com/docs/structured-output, "Streaming results"): structured output can be streamed. The JavaScript example passes `response_format` with `stream: true` and reads `step.delta` events whose `delta.type` is `"text"`. The streamed chunks are valid partial JSON strings that join into the final JSON. The thinking page shows the same event names.
+
+**Could partial output give the Report page real progress? Yes, in three levels,** none built:
+1. **Heartbeat.** The first event shows that Gemini has accepted the request, and time to the first text shows how long it thinks before it writes. The page could say "Gemini is thinking" and then "Gemini is writing", instead of only a timer. This alone would tell the two kinds of delay apart.
+2. **Thought summaries.** With `thinking_summaries: "auto"` the page could show what Gemini says it is working on. These summaries are written about the presenter's material, so they must not be logged.
+3. **Progress through the report.** The text deltas are JSON in a fixed order. Counting characters, or noting which top-level keys have appeared, would give a real bar ("scores written, Q&A review 3 of 8…").
+
+**What it would take:** the backend would stream its own answer too (Express `res.write`, which the Vercel Express page lists as supported and which is not subject to the 4.5 MB response limit, though the 300 s function limit still applies to streamed responses), and the page's `request()` helper would need a reader for it. The access code, the time budget and the details would carry over. Validation still happens once, on the finished text.
+
+**Not verified:** whether streaming would fix this timeout. If the model stalls before the first event, a stream stalls too. It would however stop an intermediate timer from cutting an idle connection and would show where the time goes. I also could not find in the types whether the SDK's `timeout` for a stream limits the whole stream or only the wait for the first byte. A small follow-up that needs no UI would be a fifth step in `gemini-check` that streams the same prompt and prints time to first event, time to first text and event counts. Say if you want it.
 
 ## Vercel deployment plan
 
@@ -999,7 +1118,7 @@ All pages were read on the date of this audit. The two limits the product owner 
 | 4 | `backend/src/config.ts` | `dotenv` loads `backend/.env`. | Harmless. Vercel injects variables, and dotenv does nothing when there is no file. The local `backend/.env` must never be uploaded. |
 | 5 | `backend/src/index.ts` | No CORS middleware at all. | Fine while one origin serves both (rewrite). Calling a backend on another origin directly needs CORS added. |
 | 6 | `routes/transcribe.ts` | Scribe call has a 300 s abort (`AbortSignal.timeout(5 * 60 * 1000)`). | Equal to the Hobby 300 s maximum, so Vercel may kill the function before our own timeout reports a clean error. Lower it, for example to 240 s. |
-| 7 | `routes/evaluate.ts`, `gemini.ts` | 60 s Gemini timeout, one retry for malformed output, up to 3 busy retries waiting 2, 5 and 10 s. | Worst case is about 140 s, inside 300 s. Fine. |
+| 7 | `routes/evaluate.ts`, `gemini.ts` | (Updated in step 8.) The 60 s timeout is gone. All Gemini attempts share one 270 s budget: calls get min(120 s, time left), one retry after a time-out, up to 3 busy retries (2, 5, 10 s) and one extra call for malformed output. | The report now ends inside 300 s even in the worst case, with a clear error when the budget runs out. |
 | 8 | `backend/package.json` | `tsc` build to `dist`, ESM, NodeNext imports with `.js` suffixes, no `engines` field. | Unverified on Vercel (see above). Add `engines`. |
 | 9 | `frontend/src/fixtures.ts` | Imports `../../fixtures/*.json`, outside `frontend/`. | Works only if the Root Directory setting allows files outside the folder (default is allowed). |
 | 10 | `frontend/src/App.tsx`, `DevDrawer.tsx` | `/lab` and `/coach-lab` are path routes, and the drawer links to them. | On static hosting `/lab` returns 404 unless rewritten to `index.html`. Worse, if rewritten, strangers can use pages that spend credits. Hide them in the deployed build (decision D5). |
@@ -1054,6 +1173,7 @@ Backend project:
 | `ELEVENLABS_COACH_VOICE_ID` | no | for Live coaching | A voice the Free plan can use. |
 | `GEMINI_API_KEY` | yes | yes | Report and coach comments. |
 | `GEMINI_MODEL` | no | no | Default `gemini-3.8-flash`. |
+| `GEMINI_THINKING_LEVEL` | no | no | `low`, `medium` or `high`. Empty keeps the model's default. See "Gemini check and GEMINI_THINKING_LEVEL". |
 | `DEMO_ACCESS_CODE` | yes | only if D3 is approved | Long random value. |
 | `PORT` | | **not needed** | Vercel does not use it. |
 

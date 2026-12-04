@@ -58,6 +58,7 @@ npm install
 npm run dev        # Express server, PORT from .env (default 5000)
 npm run typecheck
 npm test           # unit tests with a fake Gemini, no network
+npm run gemini-check   # the owner runs this: four small Gemini calls with dummy data, timings and counts only. Agents never run it (it makes live Gemini calls).
 npm run build
 
 # Frontend (from /frontend)

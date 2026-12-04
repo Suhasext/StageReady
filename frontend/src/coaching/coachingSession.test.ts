@@ -173,15 +173,74 @@ describe('coaching session', () => {
     assert.ok(d && !d.coach && d.skip === 'too_few_words')
   })
 
-  it('the every-slide option asks for a normal slide, and the problem-only option does not', () => {
+  it('both options ask about a normal-pace slide: the problem-only option as a slide check, every slide as slide_complete', () => {
     const a = setup()
     speakThenMove(a, 0, SIM_BURST_WORDS, SIM_NORMAL_WPM, 2)
-    assert.equal(a.p.requests.length, 0)
+    assert.equal(a.p.requests.length, 1)
+    assert.equal(a.p.requests[0]?.reason, 'slide_check')
+    assert.equal(a.p.requests[0]?.pace, null)
     const b = setup()
     b.session.setOption('every_slide')
     speakThenMove(b, 0, SIM_BURST_WORDS, SIM_NORMAL_WPM, 2)
     assert.equal(b.p.requests.length, 1)
     assert.equal(b.p.requests[0]?.reason, 'slide_complete')
+  })
+
+  it('a slide check that finds nothing is logged as silent, covers the slide, speaks nothing and does not start the cooldown', async () => {
+    const s = setup()
+    const end = speakThenMove(s, 0, SIM_BURST_WORDS, SIM_NORMAL_WPM, 2)
+    s.p.resolve(0, { speak: false, comment: '' })
+    await settle()
+    const c = s.session.comments[0]
+    assert.equal(c?.reason, 'slide_check')
+    assert.equal(c?.speak, false)
+    assert.equal(c?.voice, 'silent')
+    assert.deepEqual(s.spoken, [])
+    assert.equal(s.session.pending, false)
+    assert.equal(s.session.tracker.coveredSlides.includes(1), true)
+    assert.equal(s.session.tracker.lastFeedbackEndedAtMs, null)
+    // Slide 2 is left a few seconds later, well inside what the cooldown would have been, and is checked too.
+    const second = speakThenMove(s, end, SIM_BURST_WORDS, SIM_NORMAL_WPM, 3)
+    assert.ok(second - end < COACHING_COOLDOWN_SECONDS * SEC)
+    assert.equal(s.p.requests.length, 2)
+    assert.equal(s.p.requests[1]?.slide, 2)
+    assert.equal(s.p.requests[1]?.reason, 'slide_check')
+  })
+
+  it('a slide check that does speak starts the cooldown from the end of the audio, as other comments do', async () => {
+    const s = setup()
+    const end = speakThenMove(s, 0, SIM_BURST_WORDS, SIM_NORMAL_WPM, 2)
+    s.p.resolve(0, { speak: true, comment: 'On slide 1, the term latency needs a plain explanation.' })
+    await settle()
+    assert.deepEqual(s.spoken, ['On slide 1, the term latency needs a plain explanation.'])
+    assert.notEqual(s.session.tracker.lastFeedbackEndedAtMs, null)
+    speakThenMove(s, end, SIM_BURST_WORDS, SIM_NORMAL_WPM, 3)
+    assert.equal(s.p.requests.length, 1, 'slide 2 was left inside the cooldown, so it was dropped')
+  })
+
+  it('a failed slide check still ends the turn and starts the cooldown, so the page never gets stuck', async () => {
+    const s = setup()
+    speakThenMove(s, 0, SIM_BURST_WORDS, SIM_NORMAL_WPM, 2)
+    s.p.reject(0, 'Gemini is down')
+    await settle()
+    assert.equal(s.session.pending, false)
+    assert.equal(s.session.comments[0]?.source, 'error')
+    assert.notEqual(s.session.tracker.lastFeedbackEndedAtMs, null)
+  })
+
+  it('counts the extra Gemini calls: one per slide that passes the guardrails with a normal pace, none for skipped slides', async () => {
+    const s = setup()
+    let t = 0
+    // Five slides at a normal pace, then one that is too short and one flicked past.
+    for (let slide = 2; slide <= 6; slide++) {
+      t = speakThenMove(s, t, SIM_BURST_WORDS, SIM_NORMAL_WPM, slide)
+      s.p.resolve(s.p.requests.length - 1, { speak: false, comment: '' })
+      await settle()
+    }
+    assert.equal(s.p.requests.length, 5)
+    t = speakThenMove(s, t, SIM_SHORT_WORDS, SIM_NORMAL_WPM, 7)
+    s.session.slideChanged(8, t + 100)
+    assert.equal(s.p.requests.length, 5)
   })
 
   it('files words under the slide showing when they arrived, including late words', () => {

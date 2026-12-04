@@ -1,12 +1,16 @@
 import express from "express";
 import { ACCESS_HEADER, checkAccess, demoAccessCode, isDeployed, requireDemoAccess } from "./access.js";
-import { PORT, elevenLabsAgentId, elevenLabsKey, geminiConfigured } from "./config.js";
+import { PORT, elevenLabsAgentId, elevenLabsKey, geminiConfigured, geminiThinkingLevel } from "./config.js";
 import { errorHandler } from "./errors.js";
 import { agentRouter } from "./routes/agent.js";
 import { coachRouter } from "./routes/coach.js";
 import { evaluateRouter } from "./routes/evaluate.js";
 import { preflightRouter } from "./routes/preflight.js";
 import { transcribeRouter } from "./routes/transcribe.js";
+
+// A bad GEMINI_THINKING_LEVEL is ignored. Say so once at start-up (the message never repeats the value).
+const thinkingWarning = geminiThinkingLevel().warning;
+if (thinkingWarning) console.warn(thinkingWarning);
 
 const app = express();
 app.disable("x-powered-by");

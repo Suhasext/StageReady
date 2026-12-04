@@ -38,7 +38,16 @@ export interface LiveCoachingSection {
 export interface EvaluateResponse {
   report: Report
   /** busyRetries: how often Gemini was busy and the backend waited and retried. Only known once the report has arrived. */
-  meta: { fixture: boolean; model: string; attempts: number; busyRetries?: number; qaSource: QaSource; liveCoaching?: boolean }
+  meta: {
+    fixture: boolean
+    model: string
+    attempts: number
+    busyRetries?: number
+    qaSource: QaSource
+    liveCoaching?: boolean
+    /** Sizes, token counts and timings of this run. Counts only, never content. */
+    diagnostics?: unknown
+  }
 }
 
 export interface EvaluateRequest {

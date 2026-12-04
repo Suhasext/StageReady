@@ -13,11 +13,14 @@ export type Connection = 'websocket' | 'webrtc'
 export class ApiRequestError extends Error {
   readonly code: string
   readonly status: number | null
+  /** Counts and timings the backend attached to a failed report (never content). Shown in the Report page's Details. */
+  readonly diagnostics: unknown
 
-  constructor(message: string, code: string, status: number | null) {
+  constructor(message: string, code: string, status: number | null, diagnostics?: unknown) {
     super(message)
     this.code = code
     this.status = status
+    this.diagnostics = diagnostics
   }
 }
 
@@ -90,9 +93,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     let message = `Request failed (HTTP ${res.status}).`
     let code = `http_${res.status}`
+    let diagnostics: unknown
     try {
-      const body = (await res.json()) as { error?: { code?: string; message?: string; detail?: string } }
+      const body = (await res.json()) as { error?: { code?: string; message?: string; detail?: string; diagnostics?: unknown } }
       if (body.error?.code) code = body.error.code
+      diagnostics = body.error?.diagnostics
       if (body.error?.message) {
         message = body.error.message + (body.error.detail ? ` (${body.error.detail})` : '')
       }
@@ -101,7 +106,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     // A code the backend no longer accepts is forgotten, so the next credit-spending action asks for it again.
     if (code === 'access_code_invalid' || code === 'access_code_required') forgetAccessCode()
-    throw new ApiRequestError(message, code, res.status)
+    throw new ApiRequestError(message, code, res.status, diagnostics)
   }
   return (await res.json()) as T
 }

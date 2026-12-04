@@ -230,6 +230,7 @@ export default function App() {
           status: 'error',
           code: err instanceof ApiRequestError ? err.code : 'unknown',
           message: err instanceof Error ? err.message : 'Something went wrong.',
+          diagnostics: err instanceof ApiRequestError ? err.diagnostics : undefined,
         })
       })
   }

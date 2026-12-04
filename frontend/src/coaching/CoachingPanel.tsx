@@ -16,6 +16,7 @@ const REASON_LABEL: Record<CoachReason, string> = {
   pace_fast: 'pace: too fast',
   pace_slow: 'pace: too slow',
   slide_complete: 'slide finished',
+  slide_check: 'slide check',
   manual: 'you asked',
 }
 

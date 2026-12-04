@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "gemini-check": "tsx src/gemini-check.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

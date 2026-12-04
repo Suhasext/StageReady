@@ -1,15 +1,16 @@
 import { Router } from "express";
 import { geminiKey, geminiModel } from "../config.js";
 import { ApiError } from "../errors.js";
-import { geminiError, geminiGenerate, withUnavailableRetry } from "../gemini.js";
+import { geminiError, geminiRawCall, type Generate } from "../gemini.js";
 import { PERSONAS, type Persona } from "../personas.js";
 import { parseLiveCoaching } from "../liveCoachingReport.js";
-import { MalformedReportError, generateReport, reportJsonSchemaFor, type EvaluationInput, type Generate } from "../report.js";
+import { MalformedReportError, generateReport, reportJsonSchemaFor, type EvaluationInput } from "../report.js";
+import { ReportRun, budgetedGenerate } from "../reportBudget.js";
+import { buildDiagnostics } from "../reportDiagnostics.js";
 import { LIMITS, optionalString, parseSlides } from "../validate.js";
 import fixtureCoachingReport from "../fixtures/report-output-coaching.json" with { type: "json" };
 import fixtureReport from "../fixtures/report-output.json" with { type: "json" };
 
-const GEMINI_TIMEOUT_MS = 60_000;
 const QA_SOURCES = ["history", "sdk-fallback", "fixture"] as const;
 /**
  * Synthetic Gemini output used in fixture mode, imported (bundled) rather than read from disk at run time, because a Vercel function
@@ -50,11 +51,14 @@ export function parseEvaluationBody(body: Record<string, unknown>): EvaluationIn
   };
 }
 
+/** The saved report as a Generate. It takes no time and no budget, but it is logged like a call so the details look the same. */
 const fixtureGenerate =
-  (file: { output: unknown }): Generate =>
-  async () =>
-    JSON.stringify(file.output);
-
+  (file: { output: unknown }, run: ReportRun): Generate =>
+  async () => {
+    const startedNow = run.opts.now();
+    run.log({ kind: "call", outcome: "fixture" }, startedNow);
+    return JSON.stringify(file.output);
+  };
 /** Kept for existing imports. The mapping now lives in gemini.ts. */
 export { geminiError };
 
@@ -78,38 +82,43 @@ evaluateRouter.post("/evaluate", async (req, res) => {
     throw new ApiError(503, "gemini_not_configured", "The report service is not configured. Set GEMINI_API_KEY in backend/.env and restart the backend.");
   }
 
+  // One total time budget covers every Gemini call and wait (see reportBudget.ts). The run also records counts and timings for the details.
+  const run = new ReportRun();
+  const model = fixture ? "fixture (synthetic)" : geminiModel();
   let result: Awaited<ReturnType<typeof generateReport>>;
-  // How many times Gemini was busy (5xx) and the backend waited and retried. Known only once the report is done.
-  let busyRetries = 0;
   try {
     const generate = fixture
-      ? fixtureGenerate(input.liveCoaching ? fixtureCoachingReport : fixtureReport)
-      : withUnavailableRetry(geminiGenerate(key as string, reportJsonSchemaFor(input), GEMINI_TIMEOUT_MS), undefined, undefined, () => {
-          busyRetries += 1;
-        });
-    result = await generateReport(input, generate);
+      ? fixtureGenerate(input.liveCoaching ? fixtureCoachingReport : fixtureReport, run)
+      : budgetedGenerate(geminiRawCall(key as string, reportJsonSchemaFor(input)), run);
+    result = await generateReport(input, generate, (_attempt, outcome, issueCount) => {
+      run.log({ kind: "validation", outcome, issueCount }, run.opts.now());
+    });
   } catch (err) {
-    if (err instanceof MalformedReportError) {
-      throw new ApiError(
-        502,
-        "report_malformed",
-        "Gemini returned a report that failed validation twice, so no report is shown. Retry to generate a new one.",
-        err.issues.join("; "),
-      );
-    }
-    if (err instanceof ApiError) throw err;
-    throw geminiError(err);
+    const known =
+      err instanceof MalformedReportError
+        ? new ApiError(
+            502,
+            "report_malformed",
+            "Gemini returned a report that failed validation twice, so no report is shown. Retry to generate a new one.",
+            err.issues.join("; "),
+          )
+        : err instanceof ApiError
+          ? err
+          : geminiError(err);
+    // The same error, with the counts and timings attached for the Report page's Details.
+    throw new ApiError(known.status, known.code, known.message, known.detail, buildDiagnostics(input, run, model));
   }
 
   res.json({
     report: result.report,
     meta: {
       fixture,
-      model: fixture ? "fixture (synthetic)" : geminiModel(),
+      model,
       attempts: result.attempts,
-      busyRetries,
+      busyRetries: run.busyRetries,
       qaSource: input.qaSource,
       liveCoaching: Boolean(input.liveCoaching),
+      diagnostics: buildDiagnostics(input, run, model),
     },
   });
 });

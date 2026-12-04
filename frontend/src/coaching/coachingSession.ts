@@ -282,8 +282,10 @@ export class CoachingSession {
     }
     this.comments = [entry, ...this.comments]
     if (!comment) {
-      // Nothing to say: the feedback turn ends now, and the cooldown starts now.
-      this.tracker = applyEvent(this.tracker, { type: 'feedback_ended', atMs })
+      // A slide check that found nothing to say gave the presenter no feedback, so it does not start the cooldown. Otherwise a quiet
+      // check on one slide would block the check on the next. Every other empty or failed answer ends the turn, and the cooldown starts now.
+      const quietCheck = request.reason === 'slide_check' && reply !== null
+      this.tracker = applyEvent(this.tracker, quietCheck ? { type: 'feedback_withdrawn' } : { type: 'feedback_ended', atMs })
       this.onChange()
       return
     }

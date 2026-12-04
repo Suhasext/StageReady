@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { ELEVENLABS_API_BASE, elevenLabsAgentId, elevenLabsKey, geminiConfigured } from "../config.js";
+import { ELEVENLABS_API_BASE, elevenLabsAgentId, elevenLabsKey, geminiConfigured, geminiThinkingLevel } from "../config.js";
 import { ApiError, upstreamInfo } from "../errors.js";
 
 export const preflightRouter = Router();
@@ -11,10 +11,14 @@ preflightRouter.get("/preflight", (_req, res) => {
     ELEVENLABS_AGENT_ID: Boolean(elevenLabsAgentId()),
     GEMINI_API_KEY: geminiConfigured(),
     GEMINI_MODEL: Boolean(process.env.GEMINI_MODEL),
+    GEMINI_THINKING_LEVEL: Boolean(process.env.GEMINI_THINKING_LEVEL?.trim()),
   };
+  const thinking = geminiThinkingLevel();
   res.json({
     backend: true,
     env,
+    // A bad GEMINI_THINKING_LEVEL is ignored. This says so, without repeating the value.
+    warnings: thinking.warning ? [thinking.warning] : [],
     ready: {
       transcription: env.ELEVENLABS_API_KEY,
       voiceQa: env.ELEVENLABS_API_KEY && env.ELEVENLABS_AGENT_ID,

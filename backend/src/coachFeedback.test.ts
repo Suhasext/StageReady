@@ -208,3 +208,45 @@ describe("the prompt treats presenter material as data", () => {
     assert.match(system, /set "speak" to false/);
   });
 });
+
+describe("slide_check (the problem-only option's normal-pace check)", () => {
+  const input = (reason: CoachInput["reason"]) => parseCoachBody(body({ reason, wordsPerMinute: 140 }));
+
+  it("is an accepted reason code", () => {
+    assert.equal(parseCoachBody(body({ reason: "slide_check" })).reason, "slide_check");
+  });
+
+  it("tells the model to look only for jargon or an unclear explanation, and to say nothing otherwise", () => {
+    const prompt = buildCoachInput(input("slide_check"));
+    assert.match(prompt, /normal/);
+    assert.match(prompt, /unexplained jargon/);
+    assert.match(prompt, /unclear explanation/);
+    assert.match(prompt, /set speak to false and comment to an empty string/);
+    assert.match(prompt, /Do not give praise, filler or general advice/);
+  });
+
+  it("differs from slide_complete, which allows a brief positive remark", () => {
+    assert.match(buildCoachInput(input("slide_complete")), /brief, specific positive remark is allowed/);
+    assert.doesNotMatch(buildCoachInput(input("slide_check")), /positive remark is allowed/);
+  });
+
+  it("keeps the system rules: no tone or body language, no fact checking, speak false allowed", () => {
+    const system = buildCoachSystemInstruction("professor", 35);
+    assert.match(system, /Do not judge whether facts are correct/);
+    assert.match(system, /set "speak" to false/);
+  });
+
+  it("accepts a silent answer without a retry, and a spoken one that passes the rules", async () => {
+    let calls = 0;
+    const silent: Generate = async () => (calls++, JSON.stringify({ speak: false, comment: "" }));
+    assert.deepEqual((await generateCoachComment(input("slide_check"), silent)).reply, { speak: false, comment: "" });
+    assert.equal(calls, 1);
+    const spoken: Generate = async () => JSON.stringify({ speak: true, comment: "On slide 3, you said standard deviation without explaining it." });
+    assert.equal((await generateCoachComment(input("slide_check"), spoken)).reply.speak, true);
+  });
+
+  it("still rejects a comment about tone, even for a slide check", () => {
+    const check = validateCoachReply(JSON.stringify({ speak: true, comment: "On slide 3, your tone was confident." }), { maxFeedbackWords: 35 });
+    assert.equal(check.ok, false);
+  });
+});
